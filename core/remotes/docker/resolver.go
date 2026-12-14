@@ -533,13 +533,15 @@ func (r *dockerResolver) resolveDockerBase(ref string) (*dockerBase, error) {
 }
 
 type dockerBase struct {
-	refspec        reference.Spec
-	repository     string
-	hosts          []RegistryHost
-	header         http.Header
-	performances   transfer.ImageResolverPerformanceSettings
-	limiter        *semaphore.Weighted
-	warningHandler WarningHandler
+	refspec              reference.Spec
+	repository           string
+	hosts                []RegistryHost
+	header               http.Header
+	performances         transfer.ImageResolverPerformanceSettings
+	limiter              *semaphore.Weighted
+	ignoreDescriptorURLs bool
+	stats                *transfer.ImageResolverStats
+	warningHandler       WarningHandler
 }
 
 func (r *dockerBase) Acquire(ctx context.Context, weight int64) error {
@@ -562,13 +564,15 @@ func (r *dockerResolver) base(refspec reference.Spec) (*dockerBase, error) {
 		return nil, err
 	}
 	return &dockerBase{
-		refspec:        refspec,
-		repository:     strings.TrimPrefix(refspec.Locator, host+"/"),
-		hosts:          hosts,
-		header:         r.header,
-		performances:   r.config.Performances,
-		limiter:        r.config.DownloadLimiter,
-		warningHandler: r.warningHandler,
+		refspec:              refspec,
+		repository:           strings.TrimPrefix(refspec.Locator, host+"/"),
+		hosts:                hosts,
+		header:               r.header,
+		performances:         r.config.Performances,
+		limiter:              r.config.DownloadLimiter,
+		ignoreDescriptorURLs: r.config.IgnoreDescriptorURLs,
+		stats:                r.config.Stats,
+		warningHandler:       r.warningHandler,
 	}, nil
 }
 
@@ -955,12 +959,20 @@ func (r *request) setOffset(offset int64) {
 }
 
 func requestFields(req *http.Request) log.Fields {
+	const (
+		authorization      = "authorization"
+		proxyAuthorization = "proxy-authorization"
+		cookie             = "cookie"
+		cookie2            = "cookie2"
+	)
+
 	fields := map[string]any{
 		"request.method": req.Method,
 	}
 	for k, vals := range req.Header {
 		k = strings.ToLower(k)
-		if k == "authorization" {
+		switch k {
+		case authorization, proxyAuthorization, cookie, cookie2:
 			continue
 		}
 		for i, v := range vals {
@@ -976,11 +988,20 @@ func requestFields(req *http.Request) log.Fields {
 }
 
 func responseFields(resp *http.Response) log.Fields {
+	const (
+		setCookie  = "set-cookie"
+		setCookie2 = "set-cookie2"
+	)
+
 	fields := map[string]any{
 		"response.status": resp.Status,
 	}
 	for k, vals := range resp.Header {
 		k = strings.ToLower(k)
+		switch k {
+		case setCookie, setCookie2:
+			continue
+		}
 		for i, v := range vals {
 			field := "response.header." + k
 			if i > 0 {

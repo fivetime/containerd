@@ -182,6 +182,7 @@ To configure Transfer Service, use the following settings in your config.toml:
 [plugins.'io.containerd.transfer.v1.local']
   # Transfer service specific configurations
   max_concurrent_downloads = 3
+  ignore_descriptor_urls = false
   unpack_config = { ... }
 ```
 
@@ -208,7 +209,8 @@ There are some differences in how image pull configurations are specified betwee
 | Registry Settings | ✅ All supported | ⚠️ Only ConfigPath and Headers supported<br>(Mirrors, Configs, Auths not supported, also deprecated) |
 | ImageDecryption | ❌ Disabled | ❌ Disabled |
 | MaxConcurrentDownloads | ✅ Uses CRI Image config | ⚠️ Must be configured in transfer service plugin: `plugins."io.containerd.transfer.v1.local"` |
-| ImagePullWithSyncFs | ✅ Supported | ❌ Not Supported |
+| IgnoreDescriptorURLs | ✅ Uses CRI Image config | ⚠️ Must be configured in transfer service plugin: `plugins."io.containerd.transfer.v1.local"` |
+| ImagePullWithSyncFs | ✅ Supported | ⚠️ Must be configured in transfer service plugin: `plugins."io.containerd.transfer.v1.local"` as `sync_fs` |
 | StatsCollectPeriod | ✅ Supported | ✅ Supported |
 
 To ensure compatibility, ***containerd 2.1 automatically detects configuration conflicts and falls back to local image pull mode when necessary***.
@@ -221,7 +223,7 @@ If you have any of the following configurations in your CRI image config, contai
 - `Registry.Configs` is configured
 - `Registry.Auths` is configured
 - `MaxConcurrentDownloads != 3`
-- `ImagePullWithSyncFs = true`
+- `IgnoreDescriptorURLs = true`
 
 The warning message will indicate which configuration option triggered the fallback and provide guidance on how to properly configure the option when using the Transfer Service.
 
@@ -248,6 +250,7 @@ version = 3
     disable_snapshot_annotations = true
     discard_unpacked_layers = false
     max_concurrent_downloads = 3
+    ignore_descriptor_urls = false
     image_pull_progress_timeout = '5m0s'
     image_pull_with_sync_fs = false
     stats_collect_period = 10
@@ -598,7 +601,7 @@ version = 2
 
       # sandboxer is the sandbox controller for the runtime.
       # The default sandbox controller is the podsandbox controller, which create a "pause" container as a sandbox.
-      # We can create our own "shim" sandbox controller by implementing the sandbox api defined in runtime/sandbox/v1/sandbox.proto in our shim, and specifiy the sandboxer to "shim" here.
+      # We can create our own "shim" sandbox controller by implementing the sandbox api defined in runtime/sandbox/v1/sandbox.proto in our shim, and specify the sandboxer to "shim" here.
       # We can also run a grpc or ttrpc server to serve the sandbox controller API defined in services/sandbox/v1/sandbox.proto, and define a ProxyPlugin of "sandbox" type, and specify the name of the ProxyPlugin here.
       sandboxer = ""
 

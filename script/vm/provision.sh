@@ -32,7 +32,7 @@ fi
 script_dir="$(cd -- "$(dirname -- "$0")" > /dev/null 2>&1; pwd -P)"
 containerd_dir="$(cd -- "${script_dir}/../.." > /dev/null 2>&1; pwd -P)"
 
-: "${GO_VERSION:=1.27.3}"
+: "${GO_VERSION:=1.27.5}"
 : "${RUNC_FLAVOR:=runc}"
 : "${SELINUX:=Enforcing}"
 : "${INSTALL_PACKAGES:=}"
@@ -55,8 +55,11 @@ dnf -y install \
 	make \
 	strace \
 	which \
-	"kernel-modules-extra-$(uname -r)" \
 	${INSTALL_PACKAGES}
+
+# EL repositories only carry kernels of the latest point release, so pin them
+# to the image's release to match the running kernel.
+dnf -y install --releasever="$(. /etc/os-release && echo "${VERSION_ID}")" "kernel-modules-extra-$(uname -r)"
 modprobe xt_comment
 
 # Install Go

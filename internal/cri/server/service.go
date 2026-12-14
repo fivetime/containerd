@@ -116,6 +116,7 @@ type ImageService interface {
 	Config() criconfig.ImageConfig
 
 	UpdateRuntime(runtimeName string, imagePlatform *images.ImagePlatform)
+	UpdateDefaultRuntimeName(runtimeName string)
 }
 
 // criService implements CRIService.
@@ -131,6 +132,11 @@ type criService struct {
 	imageFSPaths map[string]string
 	// os is an interface for all required os operations.
 	os osinterface.OS
+	// labels reserves the MCS levels of the SELinux process labels held by the
+	// sandbox and container stores. It is shared with both, so reservations are
+	// refcounted per level across pods and containers that use the same one.
+	labels *label.Store
+
 	// sandboxStore stores all resources associated with sandboxes.
 	sandboxStore *sandboxstore.Store
 	// sandboxNameIndex stores all sandbox names and make sure each name
@@ -221,6 +227,7 @@ func NewCRIService(options *CRIServiceOptions) (CRIService, runtime.RuntimeServi
 		client:             options.Client,
 		imageFSPaths:       options.ImageService.ImageFSPaths(),
 		os:                 osinterface.RealOS{},
+		labels:             labels,
 		sandboxStore:       sandboxstore.NewStore(labels, statsCollector),
 		containerStore:     containerstore.NewStore(labels, statsCollector),
 		sandboxNameIndex:   registrar.NewRegistrar(),
@@ -284,6 +291,7 @@ func NewCRIService(options *CRIServiceOptions) (CRIService, runtime.RuntimeServi
 	c.runtimeFeatures = &runtime.RuntimeFeatures{
 		SupplementalGroupsPolicy:  true,
 		UserNamespacesHostNetwork: goruntime.GOOS == "linux",
+		PodNetworkIsolated:        goruntime.GOOS == "linux",
 	}
 
 	return c, c, nil
@@ -437,6 +445,9 @@ func (c *criService) introspectRuntimeHandler(ctx context.Context, intro introsp
 		userns := supportsCRIUserns(rawFeatures)
 		h.Features.UserNamespaces = userns
 		log.G(ctx).Debugf("runtime %q supports CRI userns: %v", name, userns)
+		cgroupns := supportsCRICgroupns(rawFeatures)
+		h.Features.CgroupNamespaces = cgroupns
+		log.G(ctx).Debugf("runtime %q supports CRI cgroupns: %v", name, cgroupns)
 	}
 
 	c.runtimeHandlers[name] = h
@@ -512,4 +523,11 @@ func supportsCRIUserns(f *features.Features) bool {
 
 	// user namespace support in CRI requires userns and idmap support.
 	return userns && idmap
+}
+
+func supportsCRICgroupns(f *features.Features) bool {
+	if f == nil || f.Linux == nil {
+		return false
+	}
+	return slices.Contains(f.Linux.Namespaces, "cgroup")
 }

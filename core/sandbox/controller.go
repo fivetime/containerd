@@ -19,10 +19,12 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/containerd/containerd/api/types"
 	"github.com/containerd/containerd/v2/core/mount"
+	"github.com/containerd/errdefs"
 	"github.com/containerd/typeurl/v2"
 	imagespec "github.com/opencontainers/image-spec/specs-go/v1"
 )
@@ -36,9 +38,27 @@ type CreateOptions struct {
 	Options     typeurl.Any
 	NetNSPath   string
 	Annotations map[string]string
+	// RuntimePath is an absolute path to the shim binary to start for the
+	// sandbox instead of resolving it from the runtime name, the same way a
+	// task can be created with a runtime path.
+	RuntimePath string
 }
 
 type CreateOpt func(*CreateOptions) error
+
+// WithRuntimePath starts the sandbox with the shim binary at the given
+// absolute path instead of the one resolved from the runtime name. An empty
+// path keeps the runtime name; a relative one is rejected, since the shim
+// manager would take it for a runtime name.
+func WithRuntimePath(path string) CreateOpt {
+	return func(co *CreateOptions) error {
+		if path != "" && !filepath.IsAbs(path) {
+			return fmt.Errorf("runtime path %q is not absolute: %w", path, errdefs.ErrInvalidArgument)
+		}
+		co.RuntimePath = path
+		return nil
+	}
+}
 
 // WithRootFS is used to create a sandbox with the provided rootfs mount
 func WithRootFS(m []mount.Mount) CreateOpt {
@@ -89,6 +109,71 @@ func WithTimeout(timeout time.Duration) StopOpt {
 	}
 }
 
+// CheckpointContainer selects a container to include in a checkpoint.
+type CheckpointContainer struct {
+	// ID is the ID of the container in the sandbox. IDs are not kept across
+	// checkpoint and restore.
+	ID string
+	// Name is the stable name of the container. The checkpoint records it,
+	// and RestoreContainer.Name must match it on restore.
+	Name string
+}
+
+// CheckpointOptions are the parameters of Controller.Checkpoint.
+type CheckpointOptions struct {
+	// Path is an existing, empty local directory. The controller writes the
+	// checkpoint to this directory.
+	Path string
+	// Containers are the containers to include in the checkpoint.
+	Containers []CheckpointContainer
+	// Annotations are additional key-value options for the checkpoint.
+	Annotations map[string]string
+	// Extensions are optional features, keyed by a unique name.
+	Extensions map[string]typeurl.Any
+}
+
+// CheckpointResult is the result of Controller.Checkpoint.
+type CheckpointResult struct {
+	// Annotations are additional key-value data about the checkpoint.
+	Annotations map[string]string
+	// Extensions are optional feature data, keyed by a unique name.
+	Extensions map[string]typeurl.Any
+}
+
+// RestoreContainer maps a container in a checkpoint to a container in the
+// restored sandbox.
+type RestoreContainer struct {
+	// ID is the ID of the container in the restored sandbox. It can be
+	// different from the ID at checkpoint time.
+	ID string
+	// Name is the stable name of the container. It must match the name of a
+	// container in the checkpoint.
+	Name string
+	// Spec is the OCI runtime spec of the container in the restored sandbox.
+	Spec typeurl.Any
+}
+
+// RestoreOptions are the parameters of Controller.Restore.
+type RestoreOptions struct {
+	// Path is a directory that Controller.Checkpoint wrote. The checkpoint
+	// can come from a different sandbox.
+	Path string
+	// Containers are the containers to restore into the sandbox. Their names
+	// must be the same set as the container names in the checkpoint.
+	Containers []RestoreContainer
+	// Annotations are additional key-value options for the restore.
+	Annotations map[string]string
+	// Extensions are optional features, keyed by a unique name.
+	Extensions map[string]typeurl.Any
+}
+
+// RestoreResult is the result of Controller.Restore.
+type RestoreResult struct {
+	ControllerInstance
+	// Extensions are optional feature data, keyed by a unique name.
+	Extensions map[string]typeurl.Any
+}
+
 // Controller is an interface to manage sandboxes at runtime.
 // When running in sandbox mode, shim expected to implement `SandboxService`.
 // Shim lifetimes are now managed manually via sandbox API by the containerd's client.
@@ -114,6 +199,14 @@ type Controller interface {
 	// Update changes a part of sandbox, such as extensions/annotations/labels/spec of
 	// Sandbox object, controllers may have to update the running sandbox according to the changes.
 	Update(ctx context.Context, sandboxID string, sandbox Sandbox, fields ...string) error
+	// Checkpoint saves the state of a started sandbox and the selected
+	// containers to a directory. Controllers that do not support checkpoints
+	// return errdefs.ErrNotImplemented.
+	Checkpoint(ctx context.Context, sandboxID string, opts CheckpointOptions) (CheckpointResult, error)
+	// Restore starts a created sandbox from a checkpoint. It is called in place
+	// of Start. The checkpoint can come from a different sandbox. Controllers
+	// that do not support checkpoints return errdefs.ErrNotImplemented.
+	Restore(ctx context.Context, sandboxID string, opts RestoreOptions) (RestoreResult, error)
 }
 
 type ControllerInstance struct {

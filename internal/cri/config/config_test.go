@@ -461,11 +461,18 @@ func TestCheckLocalImagePullConfigs(t *testing.T) {
 			expectLocalPull: false,
 		},
 		{
-			name: "ImagePullWithSyncFs triggers local pull",
+			name: "IgnoreDescriptorURLs triggers local pull",
+			imageConfigFn: func(ic *ImageConfig) {
+				ic.IgnoreDescriptorURLs = true
+			},
+			expectLocalPull: true,
+		},
+		{
+			name: "ImagePullWithSyncFs doesn't trigger local pull",
 			imageConfigFn: func(ic *ImageConfig) {
 				ic.ImagePullWithSyncFs = true
 			},
-			expectLocalPull: true,
+			expectLocalPull: false,
 		},
 		{
 			name: "Registry.ConfigPath and Headers don't trigger local pull",

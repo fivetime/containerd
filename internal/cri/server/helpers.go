@@ -29,6 +29,7 @@ import (
 
 	"github.com/containerd/typeurl/v2"
 	runtimespec "github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/opencontainers/selinux/go-selinux/label"
 	runtime "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	containerd "github.com/containerd/containerd/v2/client"
@@ -443,6 +444,12 @@ func hostNetwork(config *runtime.PodSandboxConfig) bool {
 	return hostNet
 }
 
+// isNetworkIsolated checks whether the sandbox was requested to use an isolated network.
+// the CNI plugin should not be invoked to set up or tear down its networking.
+func isNetworkIsolated(config *runtime.PodSandboxConfig) bool {
+	return config.GetPodNetwork() == runtime.PodNetwork_POD_NETWORK_ISOLATED
+}
+
 // getCgroupsPath generates container cgroups path.
 func getCgroupsPath(cgroupsParent, id string) string {
 	base := path.Base(cgroupsParent)
@@ -477,6 +484,18 @@ func toLabel(selinuxOptions *runtime.SELinuxOption) ([]string, error) {
 	}
 
 	return labels, nil
+}
+
+// initLabelsFromOpt allocates the SELinux process and mount labels described by
+// the given CRI SELinux options. On success the MCS level of the returned process
+// label is reserved and the caller owns it until it is either released with
+// selinux.ReleaseLabel or handed over to the label store.
+func initLabelsFromOpt(selinuxOpts *runtime.SELinuxOption) (string, string, error) {
+	labels, err := toLabel(selinuxOpts)
+	if err != nil {
+		return "", "", err
+	}
+	return label.InitLabels(labels)
 }
 
 func checkSelinuxLevel(level string) error {

@@ -69,6 +69,10 @@ profile {{.Name}} flags=(attach_disconnected,mediate_deleted) {
   signal (receive) peer={{.DaemonProfile}},
   # Container processes may send signals amongst themselves.
   signal (send,receive) peer={{.Name}},
+  # With kernel.apparmor_restrict_unprivileged_unconfined=1, an unprivileged
+  # profile change is converted to stacking, producing "{{.Name}}//&unconfined".
+  # Allow signals to peers with this stacked label as well.
+  signal (send,receive) peer={{.Name}}//&unconfined,
 {{if .RootlessKit}}
   # https://github.com/containerd/nerdctl/issues/2730
   signal (receive) peer={{.RootlessKit}},
@@ -96,6 +100,8 @@ profile {{.Name}} flags=(attach_disconnected,mediate_deleted) {
   # allow processes within the container to trace each other,
   # provided all other LSM and yama setting allow it.
   ptrace (trace,tracedby,read,readby) peer={{.Name}},
+  # Same stacked-label peer as the signal rule above.
+  ptrace (trace,tracedby,read,readby) peer={{.Name}}//&unconfined,
 }
 `
 
@@ -167,8 +173,8 @@ func generate(p *data, o io.Writer) error {
 	return t.Execute(o, p)
 }
 
-func load(path string) error {
-	out, err := aaParser("-Kr", path)
+func load(profile io.Reader) error {
+	out, err := aaParser(profile, "-Kr")
 	if err != nil {
 		return fmt.Errorf("parser error(%q): %w", strings.TrimSpace(out), err)
 	}
@@ -181,8 +187,10 @@ func macroExists(m string) bool {
 	return err == nil
 }
 
-func aaParser(args ...string) (string, error) {
-	out, err := exec.Command("apparmor_parser", args...).CombinedOutput() //nolint:gosec // G702: arguments are passed directly to a fixed executable.
+func aaParser(stdin io.Reader, args ...string) (string, error) {
+	cmd := exec.Command("apparmor_parser", args...) //nolint:gosec // G702: arguments are passed directly to a fixed executable.
+	cmd.Stdin = stdin
+	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 

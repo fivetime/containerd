@@ -324,6 +324,9 @@ type ImageConfig struct {
 	// ConcurrentLayerFetchBuffer restricts the maximum concurrent chunks size in for each image during a download.
 	ConcurrentLayerFetchBuffer int `toml:"concurrent_layer_fetch_buffer" json:"concurrentLayerFetchBuffer"`
 
+	// IgnoreDescriptorURLs skips URLs in image descriptors during pull.
+	IgnoreDescriptorURLs bool `toml:"ignore_descriptor_urls" json:"ignoreDescriptorURLs"`
+
 	// ImagePullProgressTimeout is the maximum duration that there is no
 	// image data read from image registry in the open connection. It will
 	// be reset whatever a new byte has been read. If timeout, the image
@@ -335,7 +338,8 @@ type ImageConfig struct {
 
 	// ImagePullWithSyncFs is an experimental setting. It's to force sync
 	// filesystem during unpacking to ensure that data integrity.
-	// TODO: Migrate to transfer service
+	// It only applies to local image pull. Transfer service pulls use the
+	// sync_fs setting of the transfer service plugin.
 	ImagePullWithSyncFs bool `toml:"image_pull_with_sync_fs" json:"imagePullWithSyncFs"`
 
 	// StatsCollectPeriod is the period (in seconds) of snapshots stats collection.
@@ -593,9 +597,9 @@ func CheckLocalImagePullConfigs(ctx context.Context, c *ImageConfig) {
 			Reason:    "must be configured in transfer service plugin: plugins.\"io.containerd.transfer.v1.local\"",
 		},
 		{
-			Name:      "ImagePullWithSyncFs",
-			IsPresent: func() bool { return c.ImagePullWithSyncFs },
-			Reason:    "not supported with transfer service",
+			Name:      "IgnoreDescriptorURLs",
+			IsPresent: func() bool { return c.IgnoreDescriptorURLs },
+			Reason:    "must be configured in transfer service plugin: plugins.\"io.containerd.transfer.v1.local\"",
 		},
 	}
 

@@ -255,8 +255,8 @@ func (r dockerFetcher) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.R
 		return nil, fmt.Errorf("invalid descriptor size %d: %w", desc.Size, errdefs.ErrInvalidArgument)
 	}
 
-	hosts := r.filterHosts(HostCapabilityPull)
-	if len(hosts) == 0 {
+	pullHosts := r.filterHosts(HostCapabilityPull)
+	if len(pullHosts) == 0 {
 		return nil, fmt.Errorf("no pull hosts: %w", errdefs.ErrNotFound)
 	}
 
@@ -274,60 +274,69 @@ func (r dockerFetcher) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.R
 
 	return newHTTPReadSeeker(desc.Size, func(offset int64) (io.ReadCloser, error) {
 		// firstly try fetch via external urls
-		for _, us := range desc.URLs {
-			u, err := url.Parse(us)
-			if err != nil {
-				log.G(ctx).WithError(err).Debugf("failed to parse %q", us)
-				continue
-			}
-			if u.Scheme != "http" && u.Scheme != "https" {
-				log.G(ctx).Debug("non-http(s) alternative url is unsupported")
-				continue
-			}
-
-			ctx = log.WithLogger(ctx, log.G(ctx).WithField("url", u))
-			log.G(ctx).Info("request")
-
-			// Try this first, parse it
-			host := RegistryHost{
-				Client:       http.DefaultClient,
-				Host:         u.Host,
-				Scheme:       u.Scheme,
-				Path:         u.Path,
-				Capabilities: HostCapabilityPull,
-			}
-			req := r.request(host, http.MethodGet)
-			if !isRegistryOrigin(u, hosts) {
-				stripSensitiveHeadersForExternalURLs(req.header)
-			}
-			req.path = u.Path
-			if u.RawQuery != "" {
-				req.path = req.path + "?" + u.RawQuery
-			}
-
-			rc, _, err := r.open(ctx, req, desc.MediaType, offset, false)
-			if err != nil {
-				if errdefs.IsNotFound(err) {
-					continue // try one of the other urls.
+		if len(desc.URLs) > 0 && r.ignoreDescriptorURLs {
+			log.G(ctx).Info("skipping alternative urls in descriptor")
+		} else {
+			for _, us := range desc.URLs {
+				u, err := url.Parse(us)
+				if err != nil {
+					log.G(ctx).WithError(err).Debugf("failed to parse %q", us)
+					continue
+				}
+				if u.Scheme != "http" && u.Scheme != "https" {
+					log.G(ctx).Debug("non-http(s) alternative url is unsupported")
+					continue
 				}
 
-				return nil, err
-			}
+				// Try this first, parse it
+				host := RegistryHost{
+					Client:       http.DefaultClient,
+					Host:         u.Host,
+					Scheme:       u.Scheme,
+					Path:         u.Path,
+					Capabilities: HostCapabilityPull,
+				}
+				req := r.request(host, http.MethodGet)
+				if !isRegistryOrigin(u, pullHosts) {
+					stripSensitiveHeadersForExternalURLs(req.header)
+				}
+				req.path = u.Path
+				if u.RawQuery != "" {
+					req.path = req.path + "?" + u.RawQuery
+				}
 
-			return rc, nil
+				r.stats.IncDescriptorURLRequests()
+				ctx := log.WithLogger(ctx, log.G(ctx).WithFields(log.Fields{
+					"ref":       r.refspec.String(),
+					"mediatype": desc.MediaType,
+					"url":       req.sanitizedURL(),
+				}))
+				log.G(ctx).Info("following url in descriptor")
+
+				rc, _, err := r.open(ctx, req, desc.MediaType, offset, false)
+				if err != nil {
+					if errdefs.IsNotFound(err) {
+						continue // try one of the other urls.
+					}
+
+					return nil, err
+				}
+
+				return rc, nil
+			}
 		}
 
 		// Try manifests endpoints for manifests types
 		if images.IsManifestType(desc.MediaType) || images.IsIndexType(desc.MediaType) {
 
 			var firstErr error
-			for i, host := range r.hosts {
+			for i, host := range pullHosts {
 				req := r.request(host, http.MethodGet, "manifests", desc.Digest.String())
 				if err := req.addNamespace(r.refspec.Hostname()); err != nil {
 					return nil, err
 				}
 
-				rc, _, err := r.open(ctx, req, desc.MediaType, offset, i == len(r.hosts)-1)
+				rc, _, err := r.open(ctx, req, desc.MediaType, offset, i == len(pullHosts)-1)
 				if err != nil {
 					// Store the error for referencing later
 					if firstErr == nil {
@@ -344,13 +353,13 @@ func (r dockerFetcher) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.R
 
 		// Finally use blobs endpoints
 		var firstErr error
-		for i, host := range r.hosts {
+		for i, host := range pullHosts {
 			req := r.request(host, http.MethodGet, "blobs", desc.Digest.String())
 			if err := req.addNamespace(r.refspec.Hostname()); err != nil {
 				return nil, err
 			}
 
-			rc, _, err := r.open(ctx, req, desc.MediaType, offset, i == len(r.hosts)-1)
+			rc, _, err := r.open(ctx, req, desc.MediaType, offset, i == len(pullHosts)-1)
 			if err != nil {
 				// Store the error for referencing later
 				if firstErr == nil {
@@ -412,8 +421,8 @@ func (r dockerFetcher) FetchByDigest(ctx context.Context, dgst digest.Digest, op
 		}
 	}
 
-	hosts := r.filterHosts(HostCapabilityPull)
-	if len(hosts) == 0 {
+	pullHosts := r.filterHosts(HostCapabilityPull)
+	if len(pullHosts) == 0 {
 		return nil, desc, fmt.Errorf("no pull hosts: %w", errdefs.ErrNotFound)
 	}
 
@@ -434,8 +443,8 @@ func (r dockerFetcher) FetchByDigest(ctx context.Context, dgst digest.Digest, op
 		firstErr error
 	)
 
-	for i, host := range r.hosts {
-		getReq, sz, err = r.createGetReq(ctx, host, i == len(r.hosts)-1, config.Mediatype, "blobs", dgst.String())
+	for i, host := range pullHosts {
+		getReq, sz, err = r.createGetReq(ctx, host, i == len(pullHosts)-1, config.Mediatype, "blobs", dgst.String())
 		if err == nil {
 			break
 		}
@@ -447,8 +456,8 @@ func (r dockerFetcher) FetchByDigest(ctx context.Context, dgst digest.Digest, op
 
 	if getReq == nil {
 		// Fall back to the "manifests" endpoint
-		for i, host := range r.hosts {
-			getReq, sz, err = r.createGetReq(ctx, host, i == len(r.hosts)-1, config.Mediatype, "manifests", dgst.String())
+		for i, host := range pullHosts {
+			getReq, sz, err = r.createGetReq(ctx, host, i == len(pullHosts)-1, config.Mediatype, "manifests", dgst.String())
 			if err == nil {
 				break
 			}

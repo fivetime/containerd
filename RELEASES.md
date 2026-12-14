@@ -140,7 +140,7 @@ to all committers.
 | [1.7](https://github.com/containerd/containerd/releases/tag/v1.7.36) | End of Life    | March 10, 2023                 | September 30, 2026             |                        |
 | [2.0](https://github.com/containerd/containerd/releases/tag/v2.0.13) | LTS            | November 5, 2024               | March 2027*                    | [@samuelkarp](https://github.com/samuelkarp), [@chrishenzie](https://github.com/chrishenzie) |
 | [2.1](https://github.com/containerd/containerd/releases/tag/v2.1.9)  | End of Life    | May 7, 2025                    | July 3, 2026                   |                        |
-| [2.2](https://github.com/containerd/containerd/releases/tag/v2.2.9)  | Active         | November 5, 2025               | November 6, 2026               | @containerd/committers |
+| [2.2](https://github.com/containerd/containerd/releases/tag/v2.2.9)  | End of Life    | November 5, 2025               | November 6, 2026               |                        |
 | [2.3](https://github.com/containerd/containerd/releases/tag/v2.3.6)  | LTS            | April 30, 2026                 | April 30, 2028                 | @containerd/committers |
 | [2.4](https://github.com/containerd/containerd/releases/tag/v2.4.1)  | Active         | September 16, 2026             | May 16, 2027                   | @containerd/committers |
 | _[2.5](https://github.com/containerd/containerd/milestone/52)_       | _Planned_      | _January 6, 2027_              | _September 6, 2027_            | @containerd/committers |
@@ -158,28 +158,13 @@ for the list of actively tested versions. Kubernetes only supports n-3 minor
 release versions and containerd will ensure there is always a supported version
 of containerd for every supported version of Kubernetes.
 
-| Kubernetes Version | containerd Version               | CRI Version     |
-|--------------------|----------------------------------|-----------------|
-| 1.32               | 2.1.0+, 2.0.1+, 1.7.24+, 1.6.36+ | v1              |
-| 1.33               | 2.1.0+, 2.0.4+, 1.7.24+, 1.6.36+ | v1              |
-| 1.34               | 2.1.3+, 2.0.6+, 1.7.28+, 1.6.39+ | v1              |
-| 1.35               | 2.2.0+, 2.1.5+, 1.7.28+          | v1              |
-| 1.36               | 2.3.0+, 2.2.0+                   | v1              |
-| 1.37               | 2.4.0+, 2.3.0+                   | v1              |
+| Kubernetes Version | containerd Version               |
+|--------------------|----------------------------------|
+| 1.34 (EOL)         | 2.0.6+                           |
+| 1.35               | 2.3.0+                           |
+| 1.36               | 2.3.0+                           |
+| 1.37               | 2.4.0+, 2.3.0+                   |
 
-Deprecated containerd and kubernetes versions
-
-| Containerd Version       | Kubernetes Version | CRI Version                          |
-|--------------------------|--------------------|--------------------------------------|
-| v1.0 (w/ cri-containerd) | 1.7, 1.8, 1.9      | v1alpha1                             |
-| v1.1                     | 1.10+              | v1alpha2                             |
-| v1.2                     | 1.10+              | v1alpha2                             |
-| v1.3                     | 1.12+              | v1alpha2                             |
-| v1.4                     | 1.19+              | v1alpha2                             |
-| v1.5                     | 1.20+              | v1 (1.23+), v1alpha2 (until 1.25) ** |
-| v1.6.15+, v1.7.0+        | 1.26+              | v1                                   |
-
-** Note: containerd v1.6.*, and v1.7.* support CRI v1 and v1alpha2 through EOL as those releases continue to support older versions of k8s, cloud providers, and other clients using CRI v1alpha2. CRI v1alpha2 is deprecated in v1.7 and is not present in containerd v2.0.
 
 ### Platform Support
 
@@ -518,7 +503,7 @@ As of containerd 2.0, the Go client API documented in
 [godoc](https://godoc.org/github.com/containerd/containerd/v2/client) is stable.
 Note that because the Go client interfaces with the GRPC API, clients building on top
 of the Go client should remain compatible with future server releases implementing the
-same major GRPC API series. For backwards compatability and as a general rule of thumb,
+same major GRPC API series. For backwards compatibility and as a general rule of thumb,
 it is the client's responsibility to handle not implemented errors returned by the containerd daemon.
 
 Any changes to the Go client API should be detectable at compile time, so upgrading will
@@ -617,7 +602,7 @@ The deprecated features are shown in the following table:
 
 - Pulling Schema 1 images has been disabled in containerd v2.0, but it still can be enabled by setting an environment variable `CONTAINERD_ENABLE_DEPRECATED_PULL_SCHEMA_1_IMAGE=1`
   until containerd v2.1. `ctr` users have to specify `--local` too (e.g., `ctr images pull --local`). Users of CRI clients (such as Kubernetes and `crictl`) have to specify this environment variable on the containerd daemon (usually in the systemd unit).
-- The latest release in May 2029 may not necessarily support cgroup v1, but there will be at least one maintained branch with the support for cgroup v1.
+- The latest release in May 2029 may not necessarily support cgroup v1, but there will be at least one maintained branch with the support for cgroup v1 until that month. No branch will support cgroup v1 after that.
 
 ### Deprecated config properties
 The deprecated properties in [`config.toml`](./docs/cri/config.md) are shown in the following table:
