@@ -53,9 +53,12 @@ jobs:
           # A scheduled run on a day main did not move would republish the
           # same binaries under a new date; the release notes carry the
           # commit, so look for it there.
-          if gh release list -R "${GITHUB_REPOSITORY}" --limit 50 --json tagName,body \
-               --jq '.[]|select(.body|contains("'"${GITHUB_SHA}"'"))|.tagName' | grep -q .; then
-            echo "already released: ${GITHUB_SHA}"; echo "skip=true" >> "$GITHUB_OUTPUT"
+          # (`gh release list` has no body field, and its error went unseen
+          # in the pipe: every day was republished. Fail if the list fails.)
+          released=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[]|select((.body // "")|contains("'"${GITHUB_SHA}"'"))|.tag_name')
+          if [ -n "${released}" ]; then
+            echo "already released: ${GITHUB_SHA} as" ${released}; echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
