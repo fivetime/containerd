@@ -115,15 +115,29 @@ func LayersSize(manifest imagespec.Manifest) (int64, error) {
 	return total, nil
 }
 
-func gib(n int64) string {
-	return strconv.FormatFloat(float64(n)/(1<<30), 'f', 1, 64)
+// formatSize writes a size with one decimal, in GiB from 1 GiB on and in MiB
+// below, where a GiB with one decimal says nothing.
+func formatSize(n int64) (string, string) {
+	if n < 1<<30 {
+		return strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64), "Mi"
+	}
+	return strconv.FormatFloat(float64(n)/(1<<30), 'f', 1, 64), "Gi"
 }
 
+// formatLimit writes a limit the way it is set: without a decimal it does not
+// need.
 func formatLimit(limit int64) string {
-	if limit%(1<<30) == 0 {
-		return strconv.FormatInt(limit>>30, 10) + "Gi"
+	value, unit := formatSize(limit)
+	return strings.TrimSuffix(value, ".0") + unit
+}
+
+// limitFor returns the smallest limit, in whole units, that leaves an image
+// of the size something to write.
+func limitFor(imageSize int64) string {
+	if imageSize < 1<<30-1<<20 {
+		return strconv.FormatInt(imageSize>>20+1, 10) + "Mi"
 	}
-	return gib(limit) + "Gi"
+	return strconv.FormatInt(imageSize>>30+1, 10) + "Gi"
 }
 
 // WritableSize returns what is left of a rootfs limit for the container to
@@ -131,8 +145,9 @@ func formatLimit(limit int64) string {
 // error, with action being what could not be done with the image.
 func WritableSize(action string, limit, imageSize int64) (int64, error) {
 	if imageSize >= limit {
-		return 0, fmt.Errorf("The image could not be %s: it is %s GiB compressed, and the container's ephemeral-storage limit of %s holds the image and what the container writes. Set a limit of %dGi or more: %w", //nolint:revive,staticcheck // shown to the user as it is
-			action, gib(imageSize), formatLimit(limit), imageSize>>30+1, errdefs.ErrFailedPrecondition)
+		value, unit := formatSize(imageSize)
+		return 0, fmt.Errorf("The image could not be %s: it is %s %sB compressed, and the container's ephemeral-storage limit of %s holds the image and what the container writes. Set a limit of %s or more: %w", //nolint:revive,staticcheck // shown to the user as it is
+			action, value, unit, formatLimit(limit), limitFor(imageSize), errdefs.ErrFailedPrecondition)
 	}
 	return limit - imageSize, nil
 }

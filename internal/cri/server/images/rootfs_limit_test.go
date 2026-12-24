@@ -155,6 +155,30 @@ func TestWritableSize(t *testing.T) {
 	require.ErrorIs(t, err, errdefs.ErrFailedPrecondition)
 	assert.Contains(t, err.Error(), "The image could not be used: it is 12.8 GiB compressed, and the container's ephemeral-storage limit of 2.5Gi holds")
 	assert.Contains(t, err.Error(), "Set a limit of 13Gi or more")
+
+	// Below 1 GiB the sizes are in MiB.
+	const testMiB = int64(1) << 20
+	_, err = WritableSize("used", 10*testMiB, 16975414)
+	require.ErrorIs(t, err, errdefs.ErrFailedPrecondition)
+	assert.Contains(t, err.Error(), "it is 16.2 MiB compressed, and the container's ephemeral-storage limit of 10Mi holds")
+	assert.Contains(t, err.Error(), "Set a limit of 17Mi or more")
+
+	_, err = WritableSize("pulled", 100*testMiB, 408767360)
+	require.ErrorIs(t, err, errdefs.ErrFailedPrecondition)
+	assert.Contains(t, err.Error(), "it is 389.8 MiB compressed, and the container's ephemeral-storage limit of 100Mi holds")
+	assert.Contains(t, err.Error(), "Set a limit of 390Mi or more")
+
+	// The limit asked for is never one the image fills: 1023.5 MiB needs
+	// more than 1024Mi would say in GiB.
+	_, err = WritableSize("pulled", 100*testMiB, testGiB-testMiB/2)
+	require.ErrorIs(t, err, errdefs.ErrFailedPrecondition)
+	assert.Contains(t, err.Error(), "it is 1023.5 MiB compressed")
+	assert.Contains(t, err.Error(), "Set a limit of 1Gi or more")
+
+	_, err = WritableSize("pulled", 1536*testMiB, 2*testGiB)
+	require.ErrorIs(t, err, errdefs.ErrFailedPrecondition)
+	assert.Contains(t, err.Error(), "limit of 1.5Gi holds")
+	assert.Contains(t, err.Error(), "Set a limit of 3Gi or more")
 }
 
 // fakeRegistry serves the blobs it was given and counts what it was asked for.
