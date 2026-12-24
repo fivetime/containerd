@@ -205,6 +205,17 @@ func (c *CRIImageService) PullImage(ctx context.Context, name string, credential
 			useLocalPull = true
 		}
 	}
+	if RootfsLimitEnabled(c.config) && sandboxConfig != nil {
+		// Both ways to pull read the manifest and fetch the layers in one go,
+		// so the manifest is read here first, with what the local pull uses.
+		resolver := docker.NewResolver(docker.ResolverOptions{
+			Headers: c.config.Registry.Headers,
+			Hosts:   c.registryHosts(ctx, credentials, nil),
+		})
+		if err := c.checkPullFitsRootfsLimit(ctx, resolver, ref, platforms.Only(unpackPlatform), sandboxConfig.GetAnnotations()); err != nil {
+			return "", err
+		}
+	}
 	var (
 		image       containerd.Image
 		bytesPulled uint64

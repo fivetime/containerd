@@ -39,6 +39,7 @@ func DefaultImageConfig() ImageConfig {
 			"sandbox": DefaultSandboxImage,
 		},
 		ImagePullProgressTimeout: defaultImagePullProgressTimeoutDuration.String(),
+		RootfsLimitDefault:       defaultRootfsLimit,
 	}
 }
 

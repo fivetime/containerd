@@ -60,6 +60,10 @@ const (
 	// [1]: Fast commits for ext4 - https://lwn.net/Articles/842385/
 	// [2]: https://github.com/kubernetes/kubernetes/blob/1635c380b26a1d8cc25d36e9feace9797f4bae3c/cluster/gce/util.sh#L882
 	defaultImagePullProgressTimeoutDuration = 5 * time.Minute
+
+	// defaultRootfsLimit is the rootfs limit of a container whose pod gives
+	// none, where containers have one.
+	defaultRootfsLimit = 10 << 30
 )
 
 type SandboxControllerMode string
@@ -350,6 +354,22 @@ type ImageConfig struct {
 	// When transfer service is used to pull images, pull related configs, like max_concurrent_downloads
 	// and unpack_config are configured under [plugins."io.containerd.transfer.v1.local"]
 	UseLocalImagePull bool `toml:"use_local_image_pull" json:"useLocalImagePull"`
+
+	// RootfsLimitAnnotationPrefix turns the rootfs limit of containers on
+	// when it is set. The limit of a container is then the size of its disk:
+	// it holds the image as it is distributed (the sizes of its layers in
+	// the manifest) and what the container writes, so the writable layer of
+	// the container is sized to the limit less the image, and an image that
+	// leaves nothing to write is refused, before it is pulled where the pod
+	// tells. A pod gives the limit of a container, in bytes, in its
+	// annotation "<prefix>/<container name>".
+	// It needs a snapshotter that sizes the writable layer of a snapshot from
+	// the containerd.io/snapshot/max-size label.
+	RootfsLimitAnnotationPrefix string `toml:"rootfs_limit_annotation_prefix" json:"rootfsLimitAnnotationPrefix"`
+
+	// RootfsLimitDefault is the rootfs limit, in bytes, of a container whose
+	// pod gives none. It applies only with RootfsLimitAnnotationPrefix set.
+	RootfsLimitDefault int64 `toml:"rootfs_limit_default" json:"rootfsLimitDefault"`
 }
 
 // RuntimeConfig contains toml config related to CRI plugin,
@@ -541,6 +561,10 @@ func ValidateImageConfig(ctx context.Context, c *ImageConfig) ([]deprecation.War
 		if _, err := time.ParseDuration(c.ImagePullProgressTimeout); err != nil {
 			return warnings, fmt.Errorf("invalid image pull progress timeout: %w", err)
 		}
+	}
+
+	if c.RootfsLimitAnnotationPrefix != "" && c.RootfsLimitDefault <= 0 {
+		return warnings, fmt.Errorf("rootfs_limit_default must be a positive number of bytes with rootfs_limit_annotation_prefix set, got %d", c.RootfsLimitDefault)
 	}
 
 	return warnings, nil

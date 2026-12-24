@@ -36,12 +36,14 @@ import (
 
 	containerd "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/containers"
+	containerdimages "github.com/containerd/containerd/v2/core/images"
 	"github.com/containerd/containerd/v2/core/snapshots"
 	"github.com/containerd/containerd/v2/internal/cri/annotations"
 	criconfig "github.com/containerd/containerd/v2/internal/cri/config"
 	cio "github.com/containerd/containerd/v2/internal/cri/io"
 	crilabels "github.com/containerd/containerd/v2/internal/cri/labels"
 	customopts "github.com/containerd/containerd/v2/internal/cri/opts"
+	criimages "github.com/containerd/containerd/v2/internal/cri/server/images"
 	containerstore "github.com/containerd/containerd/v2/internal/cri/store/container"
 	sandboxstore "github.com/containerd/containerd/v2/internal/cri/store/sandbox"
 	"github.com/containerd/containerd/v2/internal/cri/util"
@@ -323,6 +325,11 @@ func (c *criService) createContainer(r *createContainerRequest) (_ string, retEr
 	if err != nil {
 		return "", err
 	}
+	rootfsLimitOpts, err := c.rootfsLimitOpts(r.ctx, r.containerConfig.GetMetadata().GetName(), r.podSandboxConfig.GetAnnotations(), *r.containerdImage)
+	if err != nil {
+		return "", err
+	}
+	sOpts = append(sOpts, rootfsLimitOpts...)
 
 	// Set snapshotter before any other options.
 	opts := []containerd.NewContainerOpts{
@@ -1362,6 +1369,38 @@ func resolveCgroupnsMode(securityContext *runtime.LinuxContainerSecurityContext,
 // set by snapshotterOpts only when a user namespace is requested, so an
 // inherited mapping label would otherwise reach the snapshotter unchallenged
 // for a container that has none.
+// rootfsLimitOpts sizes the writable layer of a container to what its image
+// leaves of its rootfs limit, where containers have one. It comes after the
+// options of snapshotOpts, so that it replaces a size asked for through the
+// annotations of the container. The image is checked here even though it was
+// when it was pulled: it may have been pulled for a pod with another limit,
+// or not for a pod at all.
+func (c *criService) rootfsLimitOpts(ctx context.Context, container string, podAnnotations map[string]string, image containerd.Image) ([]snapshots.Opt, error) {
+	cfg := c.ImageService.Config()
+	if !criimages.RootfsLimitEnabled(cfg) {
+		return nil, nil
+	}
+	limit, err := criimages.ContainerRootfsLimit(cfg, podAnnotations, container)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := containerdimages.Manifest(ctx, image.ContentStore(), image.Target(), image.Platform())
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the manifest of image %q: %w", image.Name(), err)
+	}
+	size, err := criimages.LayersSize(manifest)
+	if err != nil {
+		return nil, err
+	}
+	writable, err := criimages.WritableSize("used", limit, size)
+	if err != nil {
+		return nil, err
+	}
+	return []snapshots.Opt{snapshots.WithLabels(map[string]string{
+		snapshots.LabelSnapshotMaxSize: strconv.FormatInt(writable, 10),
+	})}, nil
+}
+
 func snapshotOpts(config *runtime.ContainerConfig) ([]snapshots.Opt, error) {
 	var opts []snapshots.Opt
 	if size, ok := config.GetAnnotations()[snapshots.LabelSnapshotMaxSize]; ok {

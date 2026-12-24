@@ -42,6 +42,7 @@ func DefaultImageConfig() ImageConfig {
 		ImagePullProgressTimeout: defaultImagePullProgressTimeoutDuration.String(),
 		ImagePullWithSyncFs:      false,
 		StatsCollectPeriod:       10,
+		RootfsLimitDefault:       defaultRootfsLimit,
 	}
 }
 
