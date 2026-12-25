@@ -9,16 +9,20 @@
 # release yet. Built daily, and on every push to main, as one prerelease
 # per day tagged `main.<yyyymmdd>`: a second build on the same day replaces
 # the day's release, a day on which main did not move is skipped, and only
-# the last 30 are kept. `containerd --version` reports the tag and the
-# commit it was built from.
+# the last 30 are kept.
 #
-# Syncing main: git reset --hard upstream/main; git cherry-pick -x <our
-# commits>; git push --force-with-lease origin main.
+# The binaries report the date as a semantic version, `<yyyy>.<m>.<d>` with
+# no leading zeros (2026.1.1): the kubelet parses the version of the runtime,
+# and shows a node's runtime as containerd://Unknown when it cannot. Upstream
+# has no such version. The release and its files keep the name
+# `main.<yyyymmdd>`.
+#
+# Syncing main: merge upstream/main, check the merge on a branch, push.
 #
 # Built with upstream's own release Dockerfile (.github/workflows/release/),
 # so the tarballs have the same layout as an upstream release:
-#   containerd-<ver>-linux-<arch>.tar.gz          dynamic build, bin/
-#   containerd-static-<ver>-linux-<arch>.tar.gz   static build, bin/
+#   containerd-<tag>-linux-<arch>.tar.gz          dynamic build, bin/
+#   containerd-static-<tag>-linux-<arch>.tar.gz   static build, bin/
 name: Fork release
 
 on:
@@ -43,13 +47,18 @@ jobs:
     timeout-minutes: 5
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
       skip: ${{ steps.ver.outputs.skip }}
     steps:
       - id: ver
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo "tag=main.$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          tag="main.$(date -u +%Y%m%d)"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          # A semantic version has no number with a leading zero.
+          echo "version=$(date -u +%Y.%-m.%-d)" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
           # A scheduled run on a day main did not move would republish the
           # same binaries under a new date; the release notes carry the
           # commit, so look for it there.
@@ -83,13 +92,21 @@ jobs:
       - name: Make
         env:
           PLATFORM: ${{ matrix.platform }}
-          RELEASE_VER: ${{ needs.check.outputs.tag }}
+          RELEASE_VER: ${{ needs.check.outputs.version }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
         run: |
           docker buildx build \
             --cache-from=type=gha,scope=containerd-release --cache-to=type=gha,scope=containerd-release \
             --build-arg RELEASE_VER --build-arg UBUNTU_VERSION=22.04 \
             -f .github/workflows/release/Dockerfile --platform="${PLATFORM}" -o releases/ .
           find ./releases/ -maxdepth 1 -type l | xargs rm -f
+          # The files keep the name of the release, not of the version.
+          rm -f releases/*.sha256sum
+          for file in releases/*-"${RELEASE_VER}"-*.tar.gz; do
+            mv "${file}" "${file/-${RELEASE_VER}-/-${RELEASE_TAG}-}"
+          done
+          (cd releases && for file in *.tar.gz; do sha256sum "${file}" > "${file}.sha256sum"; done)
+          ls -l releases
           echo "PLATFORM_CLEAN=${PLATFORM/\//-}" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -114,7 +131,7 @@ jobs:
           path: releases
       - name: Release notes
         env:
-          RELEASE_VER: ${{ needs.check.outputs.tag }}
+          RELEASE_VER: ${{ needs.check.outputs.version }}
         run: |
           git remote add upstream https://github.com/containerd/containerd.git
           git fetch -q upstream main
