@@ -211,6 +211,7 @@ There are some differences in how image pull configurations are specified betwee
 | MaxConcurrentDownloads | ✅ Uses CRI Image config | ⚠️ Must be configured in transfer service plugin: `plugins."io.containerd.transfer.v1.local"` |
 | IgnoreDescriptorURLs | ✅ Uses CRI Image config | ⚠️ Must be configured in transfer service plugin: `plugins."io.containerd.transfer.v1.local"` |
 | ImagePullWithSyncFs | ✅ Supported | ⚠️ Must be configured in transfer service plugin: `plugins."io.containerd.transfer.v1.local"` as `sync_fs` |
+| EnforceLocalPullDestinationPolicy | ✅ Supported | ⚠️ Must be configured in transfer service plugin: `plugins."io.containerd.transfer.v1.local"` as `enforce_destination_policy` |
 | StatsCollectPeriod | ✅ Supported | ✅ Supported |
 
 To ensure compatibility, ***containerd 2.1 automatically detects configuration conflicts and falls back to local image pull mode when necessary***.
@@ -255,6 +256,7 @@ version = 3
     image_pull_with_sync_fs = false
     stats_collect_period = 10
     use_local_image_pull = false
+    enforce_local_pull_destination_policy = true
 
     [plugins.'io.containerd.cri.v1.images'.pinned_images]
       sandbox = 'registry.k8s.io/pause:3.10.2'
@@ -544,7 +546,8 @@ version = 2
       runtime_path = ""
 
       # pod_annotations is a list of pod annotations passed to both pod
-      # sandbox as well as container OCI annotations. Pod_annotations also
+      # sandbox as well as container OCI annotations, and to the sandbox
+      # controller when the sandbox is created. Pod_annotations also
       # supports golang path match pattern - https://golang.org/pkg/path/#Match.
       # e.g. ["runc.com.*"], ["*.runc.com"], ["runc.com/*"].
       #
@@ -573,6 +576,7 @@ version = 2
       privileged_without_host_devices_all_devices_allowed = false
 
       # cgroup_writable field enables the support for writable cgroups in unprivileged containers with cgroup v2 enabled. When disabled, the cgroup interface (/sys/fs/cgroup) is mounted as read-only, preventing containers from managing their own cgroup hierarchies.
+      # This setting applies only when the CRI cgroup_mount_mode is CGROUP_MOUNT_MODE_UNSPECIFIED.
       cgroup_writable = false
 
       # base_runtime_spec is a file path to a JSON file with the OCI spec that will be used as the base spec that all
@@ -749,6 +753,8 @@ server = "https://192.168.12.34:5000"
 ```
 
 See [`docs/hosts.md`](https://github.com/containerd/containerd/blob/main/docs/hosts.md) for the further information.
+
+`enforce_local_pull_destination_policy` under `[plugins."io.containerd.cri.v1.images"]` (default `true`) enforces the destination policy on outbound registry HTTP requests for local CRI image pulls (when `use_local_image_pull = true` or when containerd falls back to local pull). CRI pulls through the transfer service use `[plugins."io.containerd.transfer.v1.local"].enforce_destination_policy`. Setting `enforce_local_pull_destination_policy = false` selects report-only mode, which logs warnings and allows requests to proceed. Requests denied directly by the destination policy fail with gRPC `FailedPrecondition`. Fallback paths may return `NotFound` or another fallback error. See [`docs/destination-policy.md`](../destination-policy.md) for scheme and IP address class rules, proxy handling, and affected topologies.
 
 ## Untrusted Workload
 

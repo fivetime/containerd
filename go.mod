@@ -11,6 +11,7 @@ require (
 	github.com/checkpoint-restore/checkpointctl v1.7.0
 	github.com/checkpoint-restore/go-criu/v7 v7.2.0
 	github.com/containerd/btrfs/v2 v2.0.0 //gosocialcheck:trusted
+	github.com/containerd/callscreen v0.1.0 //gosocialcheck:trusted
 	github.com/containerd/cgroups/v3 v3.1.3 //gosocialcheck:trusted
 	github.com/containerd/console v1.0.5 //gosocialcheck:trusted
 	github.com/containerd/containerd/api v1.12.0 //gosocialcheck:trusted
@@ -33,7 +34,7 @@ require (
 	github.com/containerd/zfs/v2 v2.0.0 //gosocialcheck:trusted
 	github.com/containernetworking/cni v1.3.1
 	github.com/containernetworking/plugins v1.10.0
-	github.com/coreos/go-systemd/v22 v22.7.0
+	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/distribution/reference v0.6.0
 	github.com/docker/go-events v0.1.0 //gosocialcheck:trusted
 	github.com/docker/go-metrics v0.1.0 //gosocialcheck:trusted
@@ -44,13 +45,13 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus v1.1.1
-	github.com/intel/goresctrl v0.13.0
+	github.com/intel/goresctrl v0.14.0
 	github.com/klauspost/compress v1.20.5
 	github.com/mdlayher/vsock v1.4.0
 	github.com/moby/locker v1.0.1 //gosocialcheck:trusted
-	github.com/moby/sys/mountinfo v0.7.3 //gosocialcheck:trusted
+	github.com/moby/sys/mountinfo v0.8.0 //gosocialcheck:trusted
 	github.com/moby/sys/signal v0.7.1 //gosocialcheck:trusted
-	github.com/moby/sys/symlink v0.3.0 //gosocialcheck:trusted
+	github.com/moby/sys/symlink v0.3.1 //gosocialcheck:trusted
 	github.com/moby/sys/user v0.5.1 //gosocialcheck:trusted
 	github.com/moby/sys/userns v0.2.1 //gosocialcheck:trusted
 	github.com/opencontainers/go-digest v1.0.0 //gosocialcheck:trusted
@@ -63,34 +64,34 @@ require (
 	github.com/sirupsen/logrus v1.10.2
 	github.com/stretchr/testify v1.12.1
 	github.com/tchap/go-patricia/v2 v2.3.3
-	github.com/urfave/cli-docs/v3 v3.1.0
-	github.com/urfave/cli/v3 v3.11.0
+	github.com/urfave/cli-docs/v3 v3.2.0
+	github.com/urfave/cli/v3 v3.15.0
 	github.com/vishvananda/netlink v1.3.1
 	github.com/vishvananda/netns v0.0.5
-	go.etcd.io/bbolt v1.5.0
+	go.etcd.io/bbolt v1.5.1
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
-	go.opentelemetry.io/contrib/propagators/envcar v0.72.0
+	go.opentelemetry.io/contrib/propagators/envcar v0.73.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	golang.org/x/mod v0.43.0 //gosocialcheck:trusted
+	golang.org/x/mod v0.44.0 //gosocialcheck:trusted
 	golang.org/x/sync v0.25.0 //gosocialcheck:trusted
-	golang.org/x/sys v0.50.0 //gosocialcheck:trusted
+	golang.org/x/sys v0.51.0 //gosocialcheck:trusted
 	golang.org/x/time v0.16.0 //gosocialcheck:trusted
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
-	k8s.io/apimachinery v0.38.0-rc.1
-	k8s.io/client-go v0.38.0-rc.1
-	k8s.io/cri-api v0.38.0-rc.1
-	k8s.io/cri-client v0.38.0-rc.1
-	k8s.io/cri-streaming v0.38.0-rc.1
+	k8s.io/apimachinery v0.38.0
+	k8s.io/client-go v0.38.0
+	k8s.io/cri-api v0.38.0
+	k8s.io/cri-client v0.38.0
+	k8s.io/cri-streaming v0.38.0
 	k8s.io/klog/v2 v2.140.0
-	k8s.io/streaming v0.38.0-rc.1
+	k8s.io/streaming v0.38.0
 	tags.cncf.io/container-device-interface v1.1.2
 )
 
@@ -155,8 +156,8 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
-	k8s.io/api v0.38.0-rc.1 // indirect
-	k8s.io/component-base v0.38.0-rc.1 // indirect
+	k8s.io/api v0.38.0 // indirect
+	k8s.io/component-base v0.38.0 // indirect
 	k8s.io/utils v0.0.0-20260626114624-be93311217bd // indirect
 	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect

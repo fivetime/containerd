@@ -19,6 +19,7 @@ package sandbox
 import (
 	"testing"
 
+	"github.com/containerd/containerd/api/types"
 	"github.com/containerd/typeurl/v2"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -33,12 +34,8 @@ func TestCheckpointContainersProto(t *testing.T) {
 }
 
 func TestRestoreContainersProto(t *testing.T) {
-	spec := &anypb.Any{TypeUrl: "spec"}
-	containers := []RestoreContainer{{ID: "c1", Name: "app", Spec: spec}, {ID: "c2", Name: "sidecar"}}
-
-	got := RestoreContainersFromProto(RestoreContainersToProto(containers))
-	assert.Equal(t, containers, got)
-	assert.Nil(t, got[1].Spec, "a missing spec must stay a nil interface")
+	containers := []RestoreContainer{{ID: "c1", Name: "app"}, {ID: "c2", Name: "sidecar"}}
+	assert.Equal(t, containers, RestoreContainersFromProto(RestoreContainersToProto(containers)))
 
 	assert.Nil(t, RestoreContainersToProto(nil))
 	assert.Nil(t, RestoreContainersFromProto(nil))
@@ -50,4 +47,11 @@ func TestExtensionsProto(t *testing.T) {
 
 	assert.Nil(t, ExtensionsToProto(nil))
 	assert.Nil(t, ExtensionsFromProto(nil))
+}
+
+func TestSandboxConfigProto(t *testing.T) {
+	config := &types.SandboxConfig{Hostname: "pod", NetnsPath: "/var/run/netns/cni-1"}
+	sb := Sandbox{ID: "sb1", Config: config}
+
+	assert.Same(t, config, FromProto(ToProto(&sb)).Config)
 }

@@ -286,68 +286,7 @@ jobs:
 
       - uses: ./src/github.com/containerd/containerd/.github/actions/install-go
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: kubernetes-sigs/cri-tools
-          path: src/github.com/kubernetes-sigs/cri-tools
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Set env
-        run: |
-          echo "GOPATH=${{ github.workspace }}" >> $GITHUB_ENV
-          echo "${{ github.workspace }}/bin" >> $GITHUB_PATH
-          echo "${{ github.workspace }}/src/github.com/containerd/containerd/bin" >> $GITHUB_PATH
-          echo "${{ github.workspace }}/src/github.com/kubernetes-sigs/cri-tools/build/bin/windows/amd64" >> $GITHUB_PATH
-          echo "CRITOOLS_VERSION=$(cat script/setup/critools-version)" >> $GITHUB_ENV
-
-      - run: script/setup/install-dev-tools
-
-      - name: Binaries
-        shell: bash
-        env:
-          CGO_ENABLED: 1
-        run: |
-          set -o xtrace
-          mingw32-make.exe binaries
-          cd ../../kubernetes-sigs/cri-tools
-          git checkout "${CRITOOLS_VERSION}"
-          make critest
-
-      # Docker creates the "nat" HNS network that install-cni-windows needs, but
-      # on windows-2022 it intermittently fails to start. Start it explicitly.
-      # https://github.com/actions/runner-images/issues/13729#issuecomment-4183956802
-      - name: Ensure Docker is running
-        shell: powershell
-        run: |
-          Start-Service -Name "docker"
-
-      - run: script/setup/install-cni-windows
-
-      - env:
-          TEST_IMAGE_LIST: ${{github.workspace}}/repolist.toml
-          CRI_TEST_IMAGES: ${{github.workspace}}/cri-test-images.yaml
-          BUSYBOX_TESTING_IMAGE_REF: "registry.k8s.io/e2e-test-images/busybox:1.29-2"
-          RESOURCE_CONSUMER_TESTING_IMAGE_REF: "registry.k8s.io/e2e-test-images/resource-consumer:1.10"
-          WEBSERVER_TESTING_IMAGE_REF: "registry.k8s.io/e2e-test-images/nginx:1.14-2"
-        run: |
-          cat > "${{ env.TEST_IMAGE_LIST }}" << EOF
-          busybox = "${{ env.BUSYBOX_TESTING_IMAGE_REF }}"
-          ResourceConsumer = "${{ env.RESOURCE_CONSUMER_TESTING_IMAGE_REF }}"
-          EOF
-          cat > "${{ env.CRI_TEST_IMAGES }}" << EOF
-          defaultTestContainerImage: ${{ env.BUSYBOX_TESTING_IMAGE_REF }}
-          webServerTestImage: ${{ env.WEBSERVER_TESTING_IMAGE_REF }}
-          EOF
-
-      - name: Get crictl tool
-        shell: powershell
-        run: |
-          # Get critctl tool. Used for cri-integration tests
-          $CRICTL_DOWNLOAD_URL="https://github.com/kubernetes-sigs/cri-tools/releases/download/$env:CRITOOLS_VERSION/crictl-$env:CRITOOLS_VERSION-windows-amd64.tar.gz"
-          curl.exe -L $CRICTL_DOWNLOAD_URL -o c:\crictl.tar.gz
-          tar -xvf c:\crictl.tar.gz
-          mv crictl.exe "${{ github.workspace }}/bin/crictl.exe" # Move crictl somewhere in path
+      - uses: ./src/github.com/containerd/containerd/.github/actions/windows-setup
 
       - run: script/setup/install-gotestsum
       - run: script/setup/install-teststat
@@ -394,6 +333,96 @@ jobs:
           TESTFILE: ${{github.workspace}}/test-integration-parallel-gotest.json
         if: success()
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: TestResults ${{ matrix.os }} ${{ matrix.cgroup_driver }}
+          path: |
+            ${{github.workspace}}/*-junit.xml
+            ${{github.workspace}}/*-gotest.json
+
+  # Separate from integration-windows so that the two run in parallel.
+  cri-windows:
+    name: Windows CRI Integration
+    if: github.event_name != 'merge_group'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    needs: [project, linters, protos, man]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022]
+        cgroup_driver: [cgroupfs]
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: src/github.com/containerd/containerd
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src/github.com/containerd/containerd
+          persist-credentials: false
+
+      - uses: ./src/github.com/containerd/containerd/.github/actions/install-go
+
+      - uses: ./src/github.com/containerd/containerd/.github/actions/windows-setup
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kubernetes-sigs/cri-tools
+          path: src/github.com/kubernetes-sigs/cri-tools
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build critest
+        env:
+          CGO_ENABLED: 1
+        run: |
+          set -o xtrace
+          CRITOOLS_VERSION=$(cat script/setup/critools-version)
+          echo "CRITOOLS_VERSION=${CRITOOLS_VERSION}" >> $GITHUB_ENV
+          echo "${{ github.workspace }}/src/github.com/kubernetes-sigs/cri-tools/build/bin/windows/amd64" >> $GITHUB_PATH
+          cd ../../kubernetes-sigs/cri-tools
+          git checkout "${CRITOOLS_VERSION}"
+          make critest
+
+      # Docker creates the "nat" HNS network that install-cni-windows needs, but
+      # on windows-2022 it intermittently fails to start. Start it explicitly.
+      # https://github.com/actions/runner-images/issues/13729#issuecomment-4183956802
+      - name: Ensure Docker is running
+        shell: powershell
+        run: |
+          Start-Service -Name "docker"
+
+      - run: script/setup/install-cni-windows
+
+      - env:
+          TEST_IMAGE_LIST: ${{github.workspace}}/repolist.toml
+          CRI_TEST_IMAGES: ${{github.workspace}}/cri-test-images.yaml
+          BUSYBOX_TESTING_IMAGE_REF: "registry.k8s.io/e2e-test-images/busybox:1.29-2"
+          RESOURCE_CONSUMER_TESTING_IMAGE_REF: "registry.k8s.io/e2e-test-images/resource-consumer:1.10"
+          WEBSERVER_TESTING_IMAGE_REF: "registry.k8s.io/e2e-test-images/nginx:1.14-2"
+        run: |
+          cat > "${{ env.TEST_IMAGE_LIST }}" << EOF
+          busybox = "${{ env.BUSYBOX_TESTING_IMAGE_REF }}"
+          ResourceConsumer = "${{ env.RESOURCE_CONSUMER_TESTING_IMAGE_REF }}"
+          EOF
+          cat > "${{ env.CRI_TEST_IMAGES }}" << EOF
+          defaultTestContainerImage: ${{ env.BUSYBOX_TESTING_IMAGE_REF }}
+          webServerTestImage: ${{ env.WEBSERVER_TESTING_IMAGE_REF }}
+          EOF
+
+      - name: Get crictl tool
+        shell: powershell
+        run: |
+          # Get critctl tool. Used for cri-integration tests
+          $CRICTL_DOWNLOAD_URL="https://github.com/kubernetes-sigs/cri-tools/releases/download/$env:CRITOOLS_VERSION/crictl-$env:CRITOOLS_VERSION-windows-amd64.tar.gz"
+          curl.exe -L $CRICTL_DOWNLOAD_URL -o c:\crictl.tar.gz
+          tar -xvf c:\crictl.tar.gz
+          mv crictl.exe "${{ github.workspace }}/bin/crictl.exe" # Move crictl somewhere in path
+
       - name: CRI Integration Test
         env:
           TEST_IMAGE_LIST: ${{github.workspace}}/repolist.toml
@@ -410,26 +439,26 @@ jobs:
           Start-Process -FilePath containerd.exe -NoNewWindow -RedirectStandardError true -PassThru
           get-process | sls containerd
           start-sleep 5
+          $skipTests = @(
+            # Creating 5100 Windows containers does not finish within the job timeout.
+            "should list more than 5000 containers"
+          )
           if( '${{ matrix.os }}' -eq 'windows-2022' )
           {
-            $skipTests = @(
-              # This test is exceedingly flaky only on ws2022 so skip for now to keep CI happy.
-              # Info: https://github.com/containerd/containerd/issues/6652
-              "runtime should support exec with tty=true and stdin=true"
-            )
-            $skip = $skipTests -join "|"
+            # This test is exceedingly flaky only on ws2022 so skip for now to keep CI happy.
+            # Info: https://github.com/containerd/containerd/issues/6652
+            $skipTests += "runtime should support exec with tty=true and stdin=true"
           }
+          $skip = $skipTests -join "|"
           Write-Host "Skip parameters: $skip"
           critest.exe --runtime-endpoint=npipe://.//pipe//containerd-containerd --test-images-file='${{env.CRI_TEST_IMAGES}}' --report-dir='${{github.workspace}}/critestreport' --ginkgo.skip="$skip"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: TestResults ${{ matrix.os }} ${{ matrix.cgroup_driver }}
-          path: |
-            ${{github.workspace}}/*-junit.xml
-            ${{github.workspace}}/*-gotest.json
-            ${{github.workspace}}/report/*.log
+          name: CRI TestResults ${{ matrix.os }} ${{ matrix.cgroup_driver }}
+          path: ${{github.workspace}}/report/*.log
+          if-no-files-found: ignore
 
   integration-linux:
     name: Linux Integration
@@ -469,7 +498,7 @@ jobs:
       # Build the shim with tracing enabled, so that the integration suite
       # covers trace context propagation to runc and the OCI hooks.
       BUILDTAGS: shim_tracing
-      RUST_SHIM_VERSION: "0.2.0"
+      RUST_SHIM_VERSION: "0.3.0"
       RUST_TOOLCHAIN: "1.91"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -492,10 +521,7 @@ jobs:
       # Disable criu testing on arm64 until we can solve the consistent failures of restore testing
       - if: matrix.os != 'ubuntu-24.04-arm'
         name: Install criu
-        run: |
-          sudo add-apt-repository -y ppa:criu/ppa
-          sudo apt-get update
-          sudo apt-get install -y criu
+        run: script/setup/install-criu
 
       # "apt-get install erofs-utils" installs an older version (1.7.1 as of 2025-09-18)
       # Build and install erofs-utils 1.8.10 from source to get a newer version
@@ -545,7 +571,7 @@ jobs:
 
       - name: Install the Rust toolchain
         if: matrix.runtime == 'io.containerd.runc.v2-rs' && steps.rust-shim.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
@@ -633,6 +659,22 @@ jobs:
           runc --version
           CONTAINERD_RUNTIME=$TEST_RUNTIME make cri-integration
 
+      # Experimental: the same suite through the pause-less sandbox shim (see
+      # "cri-tools critest (sandbox shim)"). Skip TestUpgrade, which writes its
+      # own config with the podsandbox controller. The tests of the runc-fp
+      # handler, a failpoint version of the runc shim, and some tests that start
+      # their own containerd also use that controller.
+      - if: matrix.runtime == 'io.containerd.runc.v2'
+        name: CRI Integration Test (sandbox shim)
+        env:
+          CONTAINERD_RUNTIME: ${{ matrix.runtime }}
+          CONTAINERD_RUNTIME_PATH: /usr/local/bin/containerd-shim-sandboxed-runc-v2
+          SANDBOXER: shim
+          CGROUP_DRIVER: ${{ matrix.cgroup_driver }}
+          RUNC_FLAVOR: ${{ matrix.runc }}
+          SKIP: TestUpgrade
+        run: make cri-integration
+
       - name: cri-tools critest
         env:
           TEST_RUNTIME: ${{ matrix.cri_runtime || matrix.runtime }}
@@ -644,10 +686,7 @@ jobs:
 
       # Experimental: the same critest suite through the pause-less sandbox
       # shim (containerd-shim-sandboxed-runc-v2 selected with runtime_path,
-      # with the shim sandboxer). The user namespace specs skip themselves:
-      # the handler does not advertise user namespaces until the shim
-      # supports them. The sandboxed shim is a Go shim: it runs on the
-      # runc.v2 legs only.
+      # with the shim sandboxer).
       - if: matrix.runtime == 'io.containerd.runc.v2'
         name: cri-tools critest (sandbox shim)
         env:
@@ -707,16 +746,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - template: fedora-44
+          - template: fedora-45
             cgroup_driver: cgroupfs
             runc: runc
-          - template: fedora-44
+          - template: fedora-45
             cgroup_driver: systemd
             runc: runc
-          - template: fedora-44
+          - template: fedora-45
             cgroup_driver: cgroupfs
             runc: crun
-          - template: fedora-44
+          - template: fedora-45
             cgroup_driver: systemd
             runc: crun
             # We have to keep EL8 to test old glibc, cgroup, kernel, etc.
@@ -784,9 +823,28 @@ jobs:
       - name: test-cri-integration
         run: lima sudo CGROUP_DRIVER="$CGROUP_DRIVER" RUNC_FLAVOR="$RUNC_FLAVOR" script/vm/test-cri-integration.sh
       - name: test-cri
-        run: lima sudo CGROUP_DRIVER="$CGROUP_DRIVER" script/vm/test-cri.sh
+        run: lima sudo GITHUB_ACTIONS="$GITHUB_ACTIONS" CGROUP_DRIVER="$CGROUP_DRIVER" script/vm/test-cri.sh
+      # Experimental: the same critest suite through the pause-less sandbox
+      # shim, with SELinux enforcing. The shim needs cgroup v2 and runc.
+      - name: test-cri (sandbox shim)
+        if: matrix.runc == 'runc' && matrix.template != 'almalinux-8'
+        run: lima sudo GITHUB_ACTIONS="$GITHUB_ACTIONS" CGROUP_DRIVER="$CGROUP_DRIVER" SANDBOXER=shim script/vm/test-cri.sh
+      - name: Copy containerd's log from the VM
+        if: failure() || cancelled()
+        env:
+          # $LIMA_WORKDIR may not exist if an earlier step failed
+          LIMA_WORKDIR: /
+        run: |
+          mkdir -p report
+          lima sudo journalctl -u containerd > report/containerd.log || rm -f report/containerd.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: VM logs ${{ matrix.template }} ${{ matrix.cgroup_driver }} ${{ matrix.runc }}
+          path: report/containerd.log
+          if-no-files-found: ignore
       - name: dump-dmesg
-        if: always()
+        if: failure() || cancelled()
         env:
           # $LIMA_WORKDIR may not exist if an earlier step failed
           LIMA_WORKDIR: /
@@ -866,6 +924,7 @@ jobs:
           trap 'rm -f "$cfg"' EXIT
           script/runsc/write-containerd-runsc-config.sh "$cfg" "$CGROUP_DRIVER"
           sudo \
+            GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
             CGROUP_DRIVER="$CGROUP_DRIVER" \
             TEST_RUNTIME="$TEST_RUNTIME" \
             CONTAINERD_CONFIG_FILE="$cfg" \
@@ -947,7 +1006,7 @@ jobs:
               podman run --rm --privileged --group-add keep-groups -v ./critest_exit_code.txt:/tmp/critest_exit_code.txt cri-in-userns-systemd
               exit_code=`cat ./critest_exit_code.txt`
               echo "exit_code:"$exit_code
-              if [ "$exit_code" -gt 0 ]; then
+              if [ "$exit_code" != "0" ]; then
                 exit 1
               else
                 exit 0
@@ -955,6 +1014,51 @@ jobs:
           else
             podman run --rm --privileged cri-in-userns
           fi
+
+  tests-unit-in-userns:
+    name: "Unit tests in UserNS"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: [project, linters, protos, man]
+    env:
+      GOTEST: gotestsum --
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-go
+      - run: script/setup/install-gotestsum
+      - run: script/setup/install-teststat
+      - name: Set up unprivileged user namespaces
+        run: |
+          set -eux
+          # Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor by default
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # newuidmap and newgidmap are needed by `unshare --map-auto`
+          sudo apt-get update
+          sudo apt-get install -y uidmap
+          # Some tests (e.g., client file capability tests) use IDs up to 365535
+          for f in /etc/subuid /etc/subgid; do
+            sudo sed -i "/^$(id -un):/d" "$f"
+            echo "$(id -un):100000:1000000" | sudo tee -a "$f"
+          done
+      - name: Tests
+        env:
+          GOTESTSUM_JUNITFILE: "${{ github.workspace }}/userns-root-test-junit.xml"
+          GOTESTSUM_JSONFILE: "${{ github.workspace }}/userns-root-test-gotest.json"
+        run: make userns-root-test
+      - run: if [ -f *-gotest.json ]; then echo '# Root Test in UserNS' >> $GITHUB_STEP_SUMMARY; teststat -markdown *-gotest.json >> $GITHUB_STEP_SUMMARY; fi
+        if: always()
+      - run: script/test/test2annotation.sh *-gotest.json
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: TestResults UserNS
+          path: |
+            *-junit.xml
+            *-gotest.json
 
   tests-mac-os:
     name: MacOS unit tests
@@ -993,6 +1097,15 @@ jobs:
     if: github.event_name != 'merge_group'
     uses: ./.github/workflows/node-e2e.yml
 
+  # Experimental: the same tests through the pause-less sandbox shim. Two runs
+  # do not fit in the timeout of one job.
+  node-e2e-sandbox-shim:
+    name: E2E (sandbox shim)
+    if: github.event_name != 'merge_group'
+    uses: ./.github/workflows/node-e2e.yml
+    with:
+      sandboxer: shim
+
   # Currently Github actions UI supports no masks to mark matrix jobs as required to pass status checks.
   # This means that every time version of Go, containerd, or OS is changed, a corresponding job should
   # be added to the list of required checks. Which is not very convenient.
@@ -1004,7 +1117,7 @@ jobs:
     name: Report required job statuses
     runs-on: ubuntu-24.04
     # List job dependencies which are required to pass status checks in order to be merged via merge queue.
-    needs: [linters, project, protos, man, crossbuild, binaries, integration-linux, integration-windows, integration-runsc, tests-cri-in-userns, tests-mac-os, node-e2e]
+    needs: [linters, project, protos, man, crossbuild, binaries, integration-linux, integration-windows, cri-windows, integration-runsc, tests-cri-in-userns, tests-unit-in-userns, tests-mac-os, node-e2e, node-e2e-sandbox-shim]
     if: ${{ always() }}
     steps:
       - run: exit 1

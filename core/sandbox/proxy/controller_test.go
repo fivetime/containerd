@@ -22,6 +22,7 @@ import (
 	"time"
 
 	api "github.com/containerd/containerd/api/services/sandbox/v1"
+	"github.com/containerd/containerd/api/types"
 	"github.com/containerd/errdefs"
 	"github.com/containerd/typeurl/v2"
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,38 @@ import (
 	"github.com/containerd/containerd/v2/core/sandbox"
 )
 
+// statusClient answers Status with a fixed response.
+type statusClient struct {
+	api.ControllerClient
+	resp *api.ControllerStatusResponse
+}
+
+func (c *statusClient) Status(context.Context, *api.ControllerStatusRequest, ...grpc.CallOption) (*api.ControllerStatusResponse, error) {
+	return c.resp, nil
+}
+
+// A timestamp the controller did not set is the zero time, so that callers
+// can tell it from a real one.
+func TestStatusTimestamps(t *testing.T) {
+	createdAt := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
+	c := NewSandboxController(&statusClient{resp: &api.ControllerStatusResponse{
+		CreatedAt: timestamppb.New(createdAt),
+	}}, "remote")
+
+	status, err := c.Status(context.Background(), "sb", false)
+	require.NoError(t, err)
+	require.Equal(t, createdAt, status.CreatedAt)
+	require.True(t, status.ExitedAt.IsZero(), "got %v", status.ExitedAt)
+
+	c = NewSandboxController(&statusClient{resp: &api.ControllerStatusResponse{
+		ExitedAt: &timestamppb.Timestamp{},
+	}}, "remote")
+	status, err = c.Status(context.Background(), "sb", false)
+	require.NoError(t, err)
+	require.Zero(t, status.CreatedAt)
+	require.Equal(t, time.Unix(0, 0).UTC(), status.ExitedAt)
+}
+
 // A failing create option ends Create before the request is sent: the
 // controller has no client here, so getting past the options would panic.
 func TestCreateOptionError(t *testing.T) {
@@ -43,15 +76,23 @@ func TestCreateOptionError(t *testing.T) {
 	require.ErrorIs(t, err, errdefs.ErrInvalidArgument)
 }
 
-var restoredSpec = &anypb.Any{TypeUrl: "spec"}
+var restoredAttachments = &types.SandboxAttachments{
+	LinuxNamespaces: []*types.LinuxNamespace{{Type: "ipc", Scope: types.LinuxNamespace_SCOPE_SANDBOX, Path: "/ns/ipc"}},
+}
 
-// fakeControllerClient records the checkpoint and restore requests. Calling
-// any other method panics on the nil embedded client.
+// fakeControllerClient records the create, checkpoint and restore requests.
+// Calling any other method panics on the nil embedded client.
 type fakeControllerClient struct {
 	api.ControllerClient
+	create     *api.ControllerCreateRequest
 	checkpoint *api.ControllerCheckpointRequest
 	restore    *api.ControllerRestoreRequest
 	err        error
+}
+
+func (f *fakeControllerClient) Create(_ context.Context, req *api.ControllerCreateRequest, _ ...grpc.CallOption) (*api.ControllerCreateResponse, error) {
+	f.create = req
+	return &api.ControllerCreateResponse{SandboxID: req.GetSandboxID()}, f.err
 }
 
 func (f *fakeControllerClient) Checkpoint(_ context.Context, req *api.ControllerCheckpointRequest, _ ...grpc.CallOption) (*api.ControllerCheckpointResponse, error) {
@@ -61,7 +102,6 @@ func (f *fakeControllerClient) Checkpoint(_ context.Context, req *api.Controller
 	}
 	return &api.ControllerCheckpointResponse{
 		Annotations: map[string]string{"runtime": "test"},
-		Extensions:  map[string]*anypb.Any{"io.example.result": {TypeUrl: "result"}},
 	}, nil
 }
 
@@ -71,15 +111,31 @@ func (f *fakeControllerClient) Restore(_ context.Context, req *api.ControllerRes
 		return nil, f.err
 	}
 	return &api.ControllerRestoreResponse{
-		SandboxID:  req.GetSandboxID(),
-		Pid:        42,
-		CreatedAt:  timestamppb.New(time.Unix(1, 0)),
-		Labels:     map[string]string{"env": "test"},
-		Address:    "ttrpc+unix:///run/sb.sock",
-		Version:    3,
-		Spec:       restoredSpec,
-		Extensions: map[string]*anypb.Any{"io.example.result": {TypeUrl: "result"}},
+		SandboxID: req.GetSandboxID(),
+		Pid:       42,
+		CreatedAt: timestamppb.New(time.Unix(1, 0)),
+		Labels:    map[string]string{"env": "test"},
+		Address:   "ttrpc+unix:///run/sb.sock",
+		Version:   3,
+
+		Attachments: restoredAttachments,
 	}, nil
+}
+
+// A controller of an older release reads only the deprecated field.
+func TestCreateNetNSPath(t *testing.T) {
+	client := &fakeControllerClient{}
+	c := NewSandboxController(client, "remote")
+	info := sandbox.Sandbox{ID: "sb", Config: &types.SandboxConfig{NetnsPath: "/var/run/netns/config"}}
+
+	require.NoError(t, c.Create(context.Background(), info))
+	assert.Equal(t, "/var/run/netns/config", client.create.GetNetnsPath())
+
+	require.NoError(t, c.Create(context.Background(), info, sandbox.WithNetNSPath("/var/run/netns/option")))
+	assert.Equal(t, "/var/run/netns/option", client.create.GetNetnsPath())
+
+	require.NoError(t, c.Create(context.Background(), sandbox.Sandbox{ID: "sb"}))
+	assert.Empty(t, client.create.GetNetnsPath())
 }
 
 func TestCheckpoint(t *testing.T) {
@@ -102,7 +158,6 @@ func TestCheckpoint(t *testing.T) {
 	assert.Equal(t, map[string]string{"key": "value"}, client.checkpoint.GetAnnotations())
 	assert.Equal(t, "feature", client.checkpoint.GetExtensions()["io.example.feature"].GetTypeUrl())
 	assert.Equal(t, map[string]string{"runtime": "test"}, res.Annotations)
-	assert.Equal(t, "result", res.Extensions["io.example.result"].GetTypeUrl())
 
 	client.err = status.Error(codes.Unimplemented, "not implemented")
 	_, err = c.Checkpoint(context.Background(), "sb", sandbox.CheckpointOptions{})
@@ -115,7 +170,7 @@ func TestRestore(t *testing.T) {
 
 	res, err := c.Restore(context.Background(), "sb", sandbox.RestoreOptions{
 		Path:        "/checkpoints/sb",
-		Containers:  []sandbox.RestoreContainer{{ID: "c2", Name: "app", Spec: &anypb.Any{TypeUrl: "container-spec"}}},
+		Containers:  []sandbox.RestoreContainer{{ID: "c2", Name: "app"}},
 		Annotations: map[string]string{"key": "value"},
 		Extensions:  map[string]typeurl.Any{"io.example.feature": &anypb.Any{TypeUrl: "feature"}},
 	})
@@ -126,7 +181,6 @@ func TestRestore(t *testing.T) {
 	require.Len(t, client.restore.GetContainers(), 1)
 	assert.Equal(t, "c2", client.restore.GetContainers()[0].GetID())
 	assert.Equal(t, "app", client.restore.GetContainers()[0].GetName())
-	assert.Equal(t, "container-spec", client.restore.GetContainers()[0].GetSpec().GetTypeUrl())
 	assert.Equal(t, map[string]string{"key": "value"}, client.restore.GetAnnotations())
 	assert.Equal(t, "feature", client.restore.GetExtensions()["io.example.feature"].GetTypeUrl())
 	assert.Equal(t, sandbox.ControllerInstance{
@@ -136,9 +190,9 @@ func TestRestore(t *testing.T) {
 		Labels:    map[string]string{"env": "test"},
 		Address:   "ttrpc+unix:///run/sb.sock",
 		Version:   3,
-		Spec:      restoredSpec,
-	}, res.ControllerInstance)
-	assert.Equal(t, "result", res.Extensions["io.example.result"].GetTypeUrl())
+
+		Attachments: restoredAttachments,
+	}, res)
 
 	client.err = status.Error(codes.Unimplemented, "not implemented")
 	_, err = c.Restore(context.Background(), "sb", sandbox.RestoreOptions{})

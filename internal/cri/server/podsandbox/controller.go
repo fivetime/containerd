@@ -101,6 +101,14 @@ func init() {
 				},
 			)
 			c.eventMonitor.Start()
+
+			// Recover the pause sandboxes of the previous run before the CRI
+			// server gets the controller and replays the sandbox store
+			// against it. A failed plugin would leave containerd running
+			// without the CRI plugin, so exit as a failed CRI recovery does.
+			if err := c.recover(ctrdutil.WithNamespace(ic.Context)); err != nil {
+				log.G(ic.Context).WithError(err).Fatal("Failed to recover pod sandboxes")
+			}
 			return &c, nil
 		},
 	})
@@ -159,8 +167,8 @@ func (c *Controller) Checkpoint(ctx context.Context, sandboxID string, opts sand
 	return sandbox.CheckpointResult{}, fmt.Errorf("checkpoint is not supported by the podsandbox controller: %w", errdefs.ErrNotImplemented)
 }
 
-func (c *Controller) Restore(ctx context.Context, sandboxID string, opts sandbox.RestoreOptions) (sandbox.RestoreResult, error) {
-	return sandbox.RestoreResult{}, fmt.Errorf("restore is not supported by the podsandbox controller: %w", errdefs.ErrNotImplemented)
+func (c *Controller) Restore(ctx context.Context, sandboxID string, opts sandbox.RestoreOptions) (sandbox.ControllerInstance, error) {
+	return sandbox.ControllerInstance{}, fmt.Errorf("restore is not supported by the podsandbox controller: %w", errdefs.ErrNotImplemented)
 }
 
 func (c *Controller) waitSandboxExit(ctx context.Context, p *types.PodSandbox, exitCh <-chan containerd.ExitStatus) error {

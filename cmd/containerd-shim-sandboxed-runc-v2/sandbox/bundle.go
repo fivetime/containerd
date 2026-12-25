@@ -30,43 +30,48 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sys/unix"
 
+	"github.com/containerd/containerd/api/types"
 	"github.com/containerd/containerd/v2/core/mount"
 	"github.com/containerd/containerd/v2/internal/cri/sandboxfiles"
 )
 
-// Everything the sandbox creates lives under the shim bundle at fixed paths
-// (see the package doc):
+// Everything the sandbox creates lives at fixed paths (see the package doc),
+// under the shim bundle except for the rootfs of the setup runc container
+// (see rootfsPath):
 //
-//	<bundle>/ns/{ipc,uts}   namespace pins, and ns/pid for a shared-PID pod
+//	<bundle>/ns/{ipc,uts}   namespace pins, ns/pid for a shared-PID pod and
+//	                        ns/user for a user namespaced pod
 //	<bundle>/hostname       the pod hostname
 //	<bundle>/hosts          a copy of the host /etc/hosts
 //	<bundle>/resolv.conf    the pod DNS configuration
 //	<bundle>/shm            the pod /dev/shm tmpfs
 //	<bundle>/runc           the bundle of the setup runc container: its
-//	                        config.json, init.pid, runc log and empty rootfs
+//	                        config.json, init.pid and runc log
 
 // setupFiles creates the pod shared files and returns the mounts that expose
 // them to the containers of the pod; CRI picks the sources up from the
-// sandbox spec.
-func setupFiles(bundle string, cfg *Config) ([]specs.Mount, error) {
-	var mounts []specs.Mount
+// sandbox attachments. The files are created through an os.Root of the
+// bundle, which does not follow a symlink out of it.
+func setupFiles(bundle string, cfg *Config) ([]*types.Mount, error) {
+	root, err := os.OpenRoot(bundle)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open the bundle: %w", err)
+	}
+	defer root.Close()
+
+	var mounts []*types.Mount
 	bind := func(destination, source string) {
-		mounts = append(mounts, specs.Mount{
-			Destination: destination,
-			Type:        "bind",
-			Source:      source,
-			Options:     []string{"rbind"},
-		})
+		mounts = append(mounts, &types.Mount{Type: "bind", Source: source, Target: destination})
 	}
 
 	hostname := filepath.Join(bundle, sandboxfiles.HostnameFile)
-	if err := os.WriteFile(hostname, sandboxfiles.HostnameContent(cfg.Hostname), 0o644); err != nil {
+	if err := root.WriteFile(sandboxfiles.HostnameFile, sandboxfiles.HostnameContent(cfg.Hostname), 0o644); err != nil {
 		return nil, fmt.Errorf("failed to write %s: %w", hostname, err)
 	}
 	bind(sandboxfiles.EtcHostname, hostname)
 
 	hosts := filepath.Join(bundle, sandboxfiles.HostsFile)
-	if err := copyFile(sandboxfiles.EtcHosts, hosts); err != nil {
+	if err := copyFile(root, sandboxfiles.EtcHosts, sandboxfiles.HostsFile); err != nil {
 		return nil, fmt.Errorf("failed to create %s: %w", hosts, err)
 	}
 	bind(sandboxfiles.EtcHosts, hosts)
@@ -74,12 +79,12 @@ func setupFiles(bundle string, cfg *Config) ([]specs.Mount, error) {
 	resolvConf := filepath.Join(bundle, sandboxfiles.ResolvConfFile)
 	if cfg.DNS != nil {
 		content := sandboxfiles.ResolvConfContent(cfg.DNS.GetServers(), cfg.DNS.GetSearches(), cfg.DNS.GetOptions())
-		if err := os.WriteFile(resolvConf, content, 0o644); err != nil {
+		if err := root.WriteFile(sandboxfiles.ResolvConfFile, content, 0o644); err != nil {
 			return nil, fmt.Errorf("failed to write %s: %w", resolvConf, err)
 		}
 	} else {
 		// No DNS config means the host resolver configuration, as for pause.
-		if err := copyFile(sandboxfiles.ResolvConfPath, resolvConf); err != nil {
+		if err := copyFile(root, sandboxfiles.ResolvConfPath, sandboxfiles.ResolvConfFile); err != nil {
 			return nil, fmt.Errorf("failed to create %s: %w", resolvConf, err)
 		}
 	}
@@ -87,7 +92,9 @@ func setupFiles(bundle string, cfg *Config) ([]specs.Mount, error) {
 
 	if !cfg.HostIPC {
 		shm := filepath.Join(bundle, sandboxfiles.ShmDir)
-		if err := os.Mkdir(shm, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		// The tmpfs is mounted by path, so the directory must be one that
+		// this call creates, and not a symlink that is already there.
+		if err := root.Mkdir(sandboxfiles.ShmDir, 0o700); err != nil {
 			return nil, fmt.Errorf("failed to create %s: %w", shm, err)
 		}
 		if err := unix.Mount("shm", shm, "tmpfs", unix.MS_NOEXEC|unix.MS_NOSUID|unix.MS_NODEV, sandboxfiles.ShmMountData(cfg.ShmSize)); err != nil {
@@ -98,12 +105,13 @@ func setupFiles(bundle string, cfg *Config) ([]specs.Mount, error) {
 	return mounts, nil
 }
 
-func copyFile(src, dst string) error {
+// copyFile copies the host file src to name in root.
+func copyFile(root *os.Root, src, name string) error {
 	b, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, b, 0o644)
+	return root.WriteFile(name, b, 0o644)
 }
 
 // Cleanup removes everything the sandbox shim created under bundle: it
@@ -117,13 +125,38 @@ func copyFile(src, dst string) error {
 // task cleanup of "shim delete", deletes the setup runc container through
 // runc.
 func Cleanup(ctx context.Context, bundle string) error {
+	root, err := os.OpenRoot(bundle)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("failed to open the bundle: %w", err)
+		}
+		// A bundle that does not exist does not have anything to unmount
+		// or remove.
+		return os.RemoveAll(rootfsPath(bundle))
+	}
+	defer root.Close()
+
 	var errs []error
-	for _, p := range []string{
-		filepath.Join(bundle, pinDir, string(specs.IPCNamespace)),
-		filepath.Join(bundle, pinDir, string(specs.UTSNamespace)),
-		filepath.Join(bundle, pinDir, string(specs.PIDNamespace)),
-		filepath.Join(bundle, sandboxfiles.ShmDir),
+	for _, name := range []string{
+		filepath.Join(pinDir, string(specs.IPCNamespace)),
+		filepath.Join(pinDir, string(specs.UTSNamespace)),
+		filepath.Join(pinDir, string(specs.PIDNamespace)),
+		filepath.Join(pinDir, string(specs.UserNamespace)),
+		sandboxfiles.ShmDir,
 	} {
+		// The unmount takes a path and follows a symlink. A symlink is not
+		// a mount of the sandbox.
+		fi, err := root.Lstat(name)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, fmt.Errorf("failed to check %s: %w", name, err))
+			}
+			continue
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			continue
+		}
+		p := filepath.Join(bundle, name)
 		// Only a mount point is unmounted: umount(2) on a plain file needs
 		// the same privilege as on a mount, and answers EPERM before EINVAL.
 		mounted, err := mountinfo.Mounted(p)
@@ -145,9 +178,12 @@ func Cleanup(ctx context.Context, bundle string) error {
 		return errors.Join(errs...)
 	}
 	for _, name := range []string{pinDir, runcDir, sandboxfiles.ShmDir, sandboxfiles.HostnameFile, sandboxfiles.HostsFile, sandboxfiles.ResolvConfFile} {
-		if err := os.RemoveAll(filepath.Join(bundle, name)); err != nil {
+		if err := root.RemoveAll(name); err != nil {
 			errs = append(errs, fmt.Errorf("failed to remove %s: %w", name, err))
 		}
+	}
+	if err := os.RemoveAll(rootfsPath(bundle)); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }

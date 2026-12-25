@@ -11,7 +11,7 @@ and can be used with other VM environments too.
 ```bash
 # Boot a plain VM. template:almalinux-8, -9, and -10 are tested too.
 # --plain keeps the guest pristine (no guest agent, no mounts, no port forwards).
-limactl start --plain --name=default --cpus=2 --memory=4 --disk=60 template:fedora-44
+limactl start --plain --name=default --cpus=2 --memory=4 --disk=60 template:fedora
 
 # Copy the source tree into the guest.
 limactl cp -r . default:containerd
@@ -37,4 +37,7 @@ limactl delete -f default
   (`Enforcing`, `Permissive`, or `Disabled`), `INSTALL_PACKAGES`
 - `test-integration.sh`: `RUNC_FLAVOR`
 - `test-cri-integration.sh`: `CGROUP_DRIVER` (empty or `systemd`), `RUNC_FLAVOR`
-- `test-cri.sh`: `CGROUP_DRIVER` (empty or `systemd`), `REPORT_DIR`
+- `test-cri.sh`: `CGROUP_DRIVER` (empty or `systemd`), `REPORT_DIR`, `SANDBOXER`
+  (`podsandbox` or `shim`), `GITHUB_ACTIONS` (if set, print only the last 200
+  lines of containerd's log on failure). `shim` requires cgroup v2 and runc: it
+  does not work on AlmaLinux 8 or with `RUNC_FLAVOR=crun`.

@@ -17,6 +17,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,7 @@ import (
 	"github.com/containerd/containerd/v2/core/runtime"
 	v2 "github.com/containerd/containerd/v2/core/runtime/v2"
 	"github.com/containerd/containerd/v2/core/sandbox"
+	"github.com/containerd/containerd/v2/pkg/protobuf"
 	"github.com/containerd/containerd/v2/plugins"
 )
 
@@ -182,9 +184,10 @@ func (c *controllerLocal) Create(ctx context.Context, info sandbox.Sandbox, opts
 		SandboxID:   sandboxID,
 		BundlePath:  shim.Bundle(),
 		Rootfs:      mount.ToProto(coptions.Rootfs),
-		Options:     typeurl.MarshalProto(coptions.Options),
-		NetnsPath:   coptions.NetNSPath,
+		Options:     typeurl.MarshalProto(coptions.Options),                 //nolint:staticcheck // deprecated, kept for backward compatibility
+		NetnsPath:   cmp.Or(coptions.NetNSPath, info.Config.GetNetnsPath()), //nolint:staticcheck // deprecated, kept for backward compatibility
 		Annotations: coptions.Annotations,
+		Sandbox:     sandbox.ToProto(&info),
 	}); err != nil {
 		c.cleanupShim(ctx, sandboxID, svc)
 		return fmt.Errorf("failed to create sandbox %s: %w", sandboxID, errgrpc.ToNative(err))
@@ -216,7 +219,9 @@ func (c *controllerLocal) Start(ctx context.Context, sandboxID string) (sandbox.
 		Address:   address,
 		Version:   uint32(version),
 		CreatedAt: resp.GetCreatedAt().AsTime(),
-		Spec:      resp.GetSpec(),
+		Spec:      resp.GetSpec(), //nolint:staticcheck // deprecated, used by podsandbox/ and by controllers that return no attachments
+
+		Attachments: resp.GetAttachments(),
 	}, nil
 }
 
@@ -309,14 +314,16 @@ func (c *controllerLocal) Wait(ctx context.Context, sandboxID string) (sandbox.E
 	}, nil
 }
 
+// Status reports the status of a sandbox from its shim. A sandbox whose shim
+// is gone, because it exited or was never started, is reported as
+// ErrNotFound. Callers can then tell a stopped sandbox from one this
+// controller does not have an instance for.
 func (c *controllerLocal) Status(ctx context.Context, sandboxID string, verbose bool) (sandbox.ControllerStatus, error) {
-	svc, err := c.getSandbox(ctx, sandboxID)
-	if errdefs.IsNotFound(err) {
-		return sandbox.ControllerStatus{
-			SandboxID: sandboxID,
-			ExitedAt:  time.Now(),
-		}, nil
+	shim, err := c.shims.Get(ctx, sandboxID)
+	if err != nil {
+		return sandbox.ControllerStatus{}, err
 	}
+	svc, err := sandbox.NewClient(shim.Client())
 	if err != nil {
 		return sandbox.ControllerStatus{}, err
 	}
@@ -326,12 +333,7 @@ func (c *controllerLocal) Status(ctx context.Context, sandboxID string, verbose 
 		Verbose:   verbose,
 	})
 	if err != nil {
-		return sandbox.ControllerStatus{}, fmt.Errorf("failed to query sandbox %s status: %w", sandboxID, err)
-	}
-
-	shim, err := c.shims.Get(ctx, sandboxID)
-	if err != nil {
-		return sandbox.ControllerStatus{}, fmt.Errorf("unable to find sandbox %q", sandboxID)
+		return sandbox.ControllerStatus{}, fmt.Errorf("failed to query sandbox %s status: %w", sandboxID, errgrpc.ToNative(err))
 	}
 	address, version := shim.Endpoint()
 
@@ -340,9 +342,9 @@ func (c *controllerLocal) Status(ctx context.Context, sandboxID string, verbose 
 		Pid:       resp.GetPid(),
 		State:     resp.GetState(),
 		Info:      resp.GetInfo(),
-		CreatedAt: resp.GetCreatedAt().AsTime(),
-		ExitedAt:  resp.GetExitedAt().AsTime(),
-		Extra:     resp.GetExtra(),
+		CreatedAt: protobuf.FromTimestampOrZero(resp.GetCreatedAt()),
+		ExitedAt:  protobuf.FromTimestampOrZero(resp.GetExitedAt()),
+		Extra:     resp.GetExtra(), //nolint:staticcheck // deprecated, kept for backward compatibility
 		Address:   address,
 		Version:   uint32(version),
 	}, nil
@@ -405,19 +407,18 @@ func (c *controllerLocal) Checkpoint(ctx context.Context, sandboxID string, opts
 
 	return sandbox.CheckpointResult{
 		Annotations: resp.GetAnnotations(),
-		Extensions:  sandbox.ExtensionsFromProto(resp.GetExtensions()),
 	}, nil
 }
 
-func (c *controllerLocal) Restore(ctx context.Context, sandboxID string, opts sandbox.RestoreOptions) (sandbox.RestoreResult, error) {
+func (c *controllerLocal) Restore(ctx context.Context, sandboxID string, opts sandbox.RestoreOptions) (sandbox.ControllerInstance, error) {
 	shim, err := c.shims.Get(ctx, sandboxID)
 	if err != nil {
-		return sandbox.RestoreResult{}, err
+		return sandbox.ControllerInstance{}, err
 	}
 
 	svc, err := sandbox.NewClient(shim.Client())
 	if err != nil {
-		return sandbox.RestoreResult{}, err
+		return sandbox.ControllerInstance{}, err
 	}
 
 	resp, err := svc.RestoreSandbox(ctx, &runtimeAPI.RestoreSandboxRequest{
@@ -434,19 +435,17 @@ func (c *controllerLocal) Restore(ctx context.Context, sandboxID string, opts sa
 		if !errdefs.IsNotImplemented(err) {
 			c.cleanupShim(ctx, sandboxID, svc)
 		}
-		return sandbox.RestoreResult{}, fmt.Errorf("failed to restore sandbox %s: %w", sandboxID, err)
+		return sandbox.ControllerInstance{}, fmt.Errorf("failed to restore sandbox %s: %w", sandboxID, err)
 	}
 	address, version := shim.Endpoint()
-	return sandbox.RestoreResult{
-		ControllerInstance: sandbox.ControllerInstance{
-			SandboxID: sandboxID,
-			Pid:       resp.GetPid(),
-			Address:   address,
-			Version:   uint32(version),
-			CreatedAt: resp.GetCreatedAt().AsTime(),
-			Spec:      resp.GetSpec(),
-		},
-		Extensions: sandbox.ExtensionsFromProto(resp.GetExtensions()),
+	return sandbox.ControllerInstance{
+		SandboxID: sandboxID,
+		Pid:       resp.GetPid(),
+		Address:   address,
+		Version:   uint32(version),
+		CreatedAt: resp.GetCreatedAt().AsTime(),
+
+		Attachments: resp.GetAttachments(),
 	}, nil
 }
 

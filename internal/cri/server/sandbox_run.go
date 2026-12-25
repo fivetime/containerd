@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path/filepath"
 	goruntime "runtime"
@@ -31,6 +32,7 @@ import (
 	"github.com/containerd/go-cni"
 	"github.com/containerd/log"
 	"github.com/containerd/typeurl/v2"
+	"github.com/moby/sys/userns"
 	runtime "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/containerd/containerd/v2/core/leases"
@@ -38,17 +40,13 @@ import (
 	"github.com/containerd/containerd/v2/internal/cri/annotations"
 	"github.com/containerd/containerd/v2/internal/cri/bandwidth"
 	criconfig "github.com/containerd/containerd/v2/internal/cri/config"
+	customopts "github.com/containerd/containerd/v2/internal/cri/opts"
 	"github.com/containerd/containerd/v2/internal/cri/server/podsandbox"
 	sandboxstore "github.com/containerd/containerd/v2/internal/cri/store/sandbox"
 	"github.com/containerd/containerd/v2/internal/cri/util"
 	"github.com/containerd/containerd/v2/pkg/netns"
 	"github.com/containerd/containerd/v2/pkg/tracing"
 )
-
-func init() {
-	typeurl.Register(&sandboxstore.Metadata{},
-		"github.com/containerd/cri/pkg/store/sandbox", "Metadata")
-}
 
 // RunPodSandbox creates and starts a pod-level sandbox. Runtimes should ensure
 // the sandbox is in ready state.
@@ -76,6 +74,9 @@ func (c *criService) RunPodSandbox(ctx context.Context, r *runtime.RunPodSandbox
 	// CgroupnsOptions can be set only for containers (KEP-5714).
 	if cgroupnsOpts := config.GetLinux().GetSecurityContext().GetNamespaceOptions().GetCgroupnsOptions(); cgroupnsOpts != nil {
 		return nil, fmt.Errorf("cgroup namespace options must not be set for sandbox, got %v", cgroupnsOpts)
+	}
+	if mode := config.GetLinux().GetSecurityContext().GetNamespaceOptions().GetPid(); mode == runtime.NamespaceMode_TARGET {
+		return nil, fmt.Errorf("unsupported PID namespace mode %q: %w", mode, errdefs.ErrInvalidArgument)
 	}
 
 	span.SetAttributes(
@@ -154,7 +155,7 @@ func (c *criService) RunPodSandbox(ctx context.Context, r *runtime.RunPodSandbox
 	// without an extra store update. The sandbox implementation derives the labels it
 	// needs from Metadata.ProcessLabel instead of minting its own.
 	selinuxOpts := config.GetLinux().GetSecurityContext().GetSelinuxOptions()
-	processLabel, _, err := initLabelsFromOpt(selinuxOpts)
+	processLabel, mountLabel, err := initLabelsFromOpt(selinuxOpts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to init selinux options %+v: %w", selinuxOpts, err)
 	}
@@ -190,7 +191,7 @@ func (c *criService) RunPodSandbox(ctx context.Context, r *runtime.RunPodSandbox
 	)
 	sandbox.Sandboxer = ociRuntime.Sandboxer
 
-	if err := sandboxInfo.AddExtension(podsandbox.MetadataKey, &sandbox.Metadata); err != nil {
+	if err := sandboxInfo.AddExtension(sandboxstore.MetadataKey, &sandbox.Metadata); err != nil {
 		return nil, fmt.Errorf("unable to update extensions for sandbox %q: %w", id, err)
 	}
 
@@ -223,8 +224,14 @@ func (c *criService) RunPodSandbox(ctx context.Context, r *runtime.RunPodSandbox
 	userNsEnabled := false
 	if linux := config.GetLinux(); linux != nil {
 		usernsOpts := linux.GetSecurityContext().GetNamespaceOptions().GetUsernsOptions()
-		if usernsOpts != nil && usernsOpts.GetMode() == runtime.NamespaceMode_POD {
-			userNsEnabled = true
+		if usernsOpts != nil {
+			switch mode := usernsOpts.GetMode(); mode {
+			case runtime.NamespaceMode_POD:
+				userNsEnabled = true
+			case runtime.NamespaceMode_NODE:
+			default:
+				return nil, fmt.Errorf("unsupported user namespace mode %q: %w", mode, errdefs.ErrInvalidArgument)
+			}
 		}
 	}
 
@@ -263,7 +270,7 @@ func (c *criService) RunPodSandbox(ctx context.Context, r *runtime.RunPodSandbox
 			}
 		}()
 
-		if err := sandboxInfo.AddExtension(podsandbox.MetadataKey, &sandbox.Metadata); err != nil {
+		if err := sandboxInfo.AddExtension(sandboxstore.MetadataKey, &sandbox.Metadata); err != nil {
 			return nil, fmt.Errorf("unable to update extensions for sandbox %q: %w", id, err)
 		}
 		// Save sandbox metadata to store
@@ -304,7 +311,7 @@ func (c *criService) RunPodSandbox(ctx context.Context, r *runtime.RunPodSandbox
 		}
 		sandboxCreateNetworkTimer.UpdateSince(netStart)
 
-		if err := sandboxInfo.AddExtension(podsandbox.MetadataKey, &sandbox.Metadata); err != nil {
+		if err := sandboxInfo.AddExtension(sandboxstore.MetadataKey, &sandbox.Metadata); err != nil {
 			return nil, fmt.Errorf("unable to update extensions for sandbox %q: %w", id, err)
 		}
 
@@ -314,7 +321,27 @@ func (c *criService) RunPodSandbox(ctx context.Context, r *runtime.RunPodSandbox
 		}
 	}
 
-	if err := c.sandboxService.CreateSandbox(ctx, sandboxInfo, sb.WithOptions(config), sb.WithNetNSPath(sandbox.NetNSPath), sb.WithRuntimePath(ociRuntime.Path)); err != nil {
+	sandboxInfo.Config = buildSandboxConfig(&sandbox.Metadata, mountLabel, goruntime.GOOS == "linux")
+	if goruntime.GOOS == "linux" {
+		oomScoreAdj := sandboxOOMScoreAdj
+		if c.config.RestrictOOMScoreAdj {
+			if oomScoreAdj, err = customopts.RestrictOOMScoreAdj(oomScoreAdj); err != nil {
+				return nil, fmt.Errorf("failed to get oom_score_adj of sandbox %q: %w", id, err)
+			}
+		}
+		runcConfig := buildRuncSandboxConfig(config, &c.config, userns.RunningInUserNS(), int32(oomScoreAdj))
+		// Shims ignore the extensions they do not recognize.
+		if err := sandboxInfo.AddExtension(runcSandboxConfigKey, runcConfig); err != nil {
+			return nil, fmt.Errorf("unable to update extensions for sandbox %q: %w", id, err)
+		}
+	}
+	createOpts := []sb.CreateOpt{
+		sb.WithOptions(config),
+		sb.WithNetNSPath(sandbox.NetNSPath),
+		sb.WithRuntimePath(ociRuntime.Path),
+		sb.WithAnnotations(sandboxAnnotations(id, config, ociRuntime.PodAnnotations)),
+	}
+	if err := c.sandboxService.CreateSandbox(ctx, sandboxInfo, createOpts...); err != nil {
 		return nil, fmt.Errorf("failed to create sandbox %q: %w", id, err)
 	}
 
@@ -383,9 +410,13 @@ func (c *criService) RunPodSandbox(ctx context.Context, r *runtime.RunPodSandbox
 
 	sandboxInfo.Labels = ctrl.Labels
 	sandboxInfo.Spec = ctrl.Spec
+	sandboxInfo.Attachments = ctrl.Attachments
 
-	if sandboxInfo, err = c.client.SandboxStore().Update(ctx, sandboxInfo, "extensions", "spec", "labels"); err != nil {
+	if sandboxInfo, err = c.client.SandboxStore().Update(ctx, sandboxInfo, "extensions", "spec", "labels", "config", "attachments"); err != nil {
 		return nil, fmt.Errorf("unable to save sandbox %q to sandbox store: %w", id, err)
+	}
+	if sandbox.Attachments, err = sandboxAttachments(sandboxInfo, ctrl.Pid); err != nil {
+		return nil, err
 	}
 
 	if err := sandbox.Status.Update(func(status sandboxstore.Status) (sandboxstore.Status, error) {
@@ -473,6 +504,19 @@ func (c *criService) ensurePauseImageExists(ctx context.Context, config *runtime
 	}
 
 	return nil
+}
+
+// sandboxAnnotations returns the annotations to pass to the sandbox
+// controller: the pod annotations that match the runtime's pod_annotations
+// list, then the CRI annotations of the sandbox. The CRI annotations are set
+// last, so that a pod annotation cannot replace them.
+func sandboxAnnotations(id string, config *runtime.PodSandboxConfig, runtimePodAnnotations []string) map[string]string {
+	result := util.GetPassthroughAnnotations(config.GetAnnotations(), runtimePodAnnotations)
+	maps.Copy(result, annotations.DefaultCRIAnnotations(id, "", "", config, true))
+	// Only the podsandbox controller has a sandbox image, and it sets the
+	// annotation on the pause container itself.
+	delete(result, annotations.SandboxImageName)
+	return result
 }
 
 // getNetworkPlugin returns the network plugin to be used by the runtime class

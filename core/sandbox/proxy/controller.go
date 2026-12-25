@@ -17,6 +17,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 
 	"github.com/containerd/containerd/v2/core/mount"
 	"github.com/containerd/containerd/v2/core/sandbox"
+	"github.com/containerd/containerd/v2/pkg/protobuf"
 )
 
 // remoteSandboxController is a low level GRPC client for containerd's sandbox controller service
@@ -64,8 +66,8 @@ func (s *remoteSandboxController) Create(ctx context.Context, sandboxInfo sandbo
 	_, err := s.client.Create(ctx, &api.ControllerCreateRequest{
 		SandboxID:   sandboxInfo.ID,
 		Rootfs:      mount.ToProto(options.Rootfs),
-		Options:     typeurl.MarshalProto(options.Options),
-		NetnsPath:   options.NetNSPath,
+		Options:     typeurl.MarshalProto(options.Options),                        //nolint:staticcheck // deprecated, kept for backward compatibility
+		NetnsPath:   cmp.Or(options.NetNSPath, sandboxInfo.Config.GetNetnsPath()), //nolint:staticcheck // deprecated, kept for backward compatibility
 		Annotations: options.Annotations,
 		Sandbox:     apiSandbox,
 		Sandboxer:   s.sandboxerName,
@@ -93,7 +95,9 @@ func (s *remoteSandboxController) Start(ctx context.Context, sandboxID string) (
 		Labels:    resp.GetLabels(),
 		Address:   resp.GetAddress(),
 		Version:   resp.GetVersion(),
-		Spec:      resp.GetSpec(),
+		Spec:      resp.GetSpec(), //nolint:staticcheck // deprecated, used by podsandbox/ and by controllers that return no attachments
+
+		Attachments: resp.GetAttachments(),
 	}, nil
 }
 
@@ -197,9 +201,9 @@ func (s *remoteSandboxController) Status(ctx context.Context, sandboxID string, 
 		Pid:       resp.GetPid(),
 		State:     resp.GetState(),
 		Info:      resp.GetInfo(),
-		CreatedAt: resp.GetCreatedAt().AsTime(),
-		ExitedAt:  resp.GetExitedAt().AsTime(),
-		Extra:     resp.GetExtra(),
+		CreatedAt: protobuf.FromTimestampOrZero(resp.GetCreatedAt()),
+		ExitedAt:  protobuf.FromTimestampOrZero(resp.GetExitedAt()),
+		Extra:     resp.GetExtra(), //nolint:staticcheck // deprecated, kept for backward compatibility
 		Address:   resp.GetAddress(),
 		Version:   resp.GetVersion(),
 	}, nil
@@ -247,11 +251,10 @@ func (s *remoteSandboxController) Checkpoint(ctx context.Context, sandboxID stri
 	}
 	return sandbox.CheckpointResult{
 		Annotations: resp.GetAnnotations(),
-		Extensions:  sandbox.ExtensionsFromProto(resp.GetExtensions()),
 	}, nil
 }
 
-func (s *remoteSandboxController) Restore(ctx context.Context, sandboxID string, opts sandbox.RestoreOptions) (sandbox.RestoreResult, error) {
+func (s *remoteSandboxController) Restore(ctx context.Context, sandboxID string, opts sandbox.RestoreOptions) (sandbox.ControllerInstance, error) {
 	resp, err := s.client.Restore(ctx, &api.ControllerRestoreRequest{
 		SandboxID:   sandboxID,
 		Path:        opts.Path,
@@ -261,19 +264,17 @@ func (s *remoteSandboxController) Restore(ctx context.Context, sandboxID string,
 		Sandboxer:   s.sandboxerName,
 	})
 	if err != nil {
-		return sandbox.RestoreResult{}, errgrpc.ToNative(err)
+		return sandbox.ControllerInstance{}, errgrpc.ToNative(err)
 	}
 
-	return sandbox.RestoreResult{
-		ControllerInstance: sandbox.ControllerInstance{
-			SandboxID: sandboxID,
-			Pid:       resp.GetPid(),
-			CreatedAt: resp.GetCreatedAt().AsTime(),
-			Labels:    resp.GetLabels(),
-			Address:   resp.GetAddress(),
-			Version:   resp.GetVersion(),
-			Spec:      resp.GetSpec(),
-		},
-		Extensions: sandbox.ExtensionsFromProto(resp.GetExtensions()),
+	return sandbox.ControllerInstance{
+		SandboxID: sandboxID,
+		Pid:       resp.GetPid(),
+		CreatedAt: resp.GetCreatedAt().AsTime(),
+		Labels:    resp.GetLabels(),
+		Address:   resp.GetAddress(),
+		Version:   resp.GetVersion(),
+
+		Attachments: resp.GetAttachments(),
 	}, nil
 }

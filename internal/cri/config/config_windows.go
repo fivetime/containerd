@@ -38,8 +38,9 @@ func DefaultImageConfig() ImageConfig {
 		PinnedImages: map[string]string{
 			"sandbox": DefaultSandboxImage,
 		},
-		ImagePullProgressTimeout: defaultImagePullProgressTimeoutDuration.String(),
-		RootfsLimitDefault:       defaultRootfsLimit,
+		ImagePullProgressTimeout:          defaultImagePullProgressTimeoutDuration.String(),
+		EnforceLocalPullDestinationPolicy: new(true),
+		RootfsLimitDefault:                defaultRootfsLimit,
 	}
 }
 

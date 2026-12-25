@@ -370,6 +370,14 @@ type ImageConfig struct {
 	// RootfsLimitDefault is the rootfs limit, in bytes, of a container whose
 	// pod gives none. It applies only with RootfsLimitAnnotationPrefix set.
 	RootfsLimitDefault int64 `toml:"rootfs_limit_default" json:"rootfsLimitDefault"`
+
+	// EnforceLocalPullDestinationPolicy controls whether destination IP address and
+	// scheme policy is enforced on outbound registry HTTP requests during local
+	// CRI image pulls (when use_local_image_pull is true or when falling back to
+	// local pull). If false, policy denials are logged at warning level and the
+	// requests are allowed. A nil pointer defaults to true. Transfer service pulls
+	// use enforce_destination_policy under [plugins."io.containerd.transfer.v1.local"].
+	EnforceLocalPullDestinationPolicy *bool `toml:"enforce_local_pull_destination_policy" json:"enforceLocalPullDestinationPolicy"`
 }
 
 // RuntimeConfig contains toml config related to CRI plugin,
