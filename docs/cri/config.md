@@ -312,6 +312,7 @@ version = 3
           sandboxer = 'podsandbox'
           disable_pause_image_pull = false
           io_type = ''
+          port_forward_endpoint = ''
 
           [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
             BinaryName = ''
@@ -614,6 +615,13 @@ version = 2
       # The default value is "fifo", in which containerd will create a set of named pipes and transfer io by them.
       # Currently the value of "streaming" is supported, in this way, sandbox should serve streaming api defined in services/streaming/v1/streaming.proto, and containerd will connect to sandbox's endpoint and create a set of streams to it, as channels to transfer io of container or process.
       io_type = ""
+
+      # port_forward_endpoint is the file in which the runtime says where a port of a sandbox is forwarded,
+      # with "{sandbox}" in place of the ID of the sandbox. It is for a runtime whose pods do not listen in
+      # the network namespace that containerd knows, as in a VM: containerd then connects to the address in
+      # the file (vsock://<cid>:<port> or hvsock://<path>:<port>) and not to localhost in the namespace.
+      # The default value is "": containerd connects in the network namespace.
+      port_forward_endpoint = ""
 
       # 'plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options' is options specific to
       # "io.containerd.runc.v1" and "io.containerd.runc.v2". Its corresponding options type is:

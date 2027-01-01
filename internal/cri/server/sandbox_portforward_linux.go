@@ -21,10 +21,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/containerd/log"
 	"github.com/containernetworking/plugins/pkg/ns"
+
+	criconfig "github.com/containerd/containerd/v2/internal/cri/config"
 )
 
 // portForward uses netns to enter the sandbox namespace, and forwards a stream inside the
@@ -33,6 +36,15 @@ func (c *criService) portForward(ctx context.Context, id string, port int32, str
 	s, err := c.sandboxStore.Get(id)
 	if err != nil {
 		return fmt.Errorf("failed to find sandbox %q in store: %w", id, err)
+	}
+
+	ociRuntime, err := c.config.GetSandboxRuntime(s.Config, s.Metadata.RuntimeHandler)
+	if err != nil {
+		return fmt.Errorf("failed to get the runtime of sandbox %q: %w", id, err)
+	}
+	if ociRuntime.PortForwardEndpoint != "" {
+		file := strings.ReplaceAll(ociRuntime.PortForwardEndpoint, criconfig.PortForwardSandboxID, id)
+		return portForwardThroughRuntime(ctx, file, id, port, stream)
 	}
 
 	var (

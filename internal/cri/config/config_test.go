@@ -283,6 +283,32 @@ func TestValidateConfig(t *testing.T) {
 			},
 			runtimeExpectedErr: "invalid `drain_exec_sync_io_timeout`",
 		},
+		"port_forward_endpoint that is no absolute path": {
+			runtimeConfig: &RuntimeConfig{
+				ContainerdConfig: ContainerdConfig{
+					DefaultRuntimeName: RuntimeDefault,
+					Runtimes: map[string]Runtime{
+						RuntimeDefault: {
+							PortForwardEndpoint: "run/kata/{sandbox}/port-forward",
+						},
+					},
+				},
+			},
+			runtimeExpectedErr: "`port_forward_endpoint` is an absolute path",
+		},
+		"port_forward_endpoint without the sandbox": {
+			runtimeConfig: &RuntimeConfig{
+				ContainerdConfig: ContainerdConfig{
+					DefaultRuntimeName: RuntimeDefault,
+					Runtimes: map[string]Runtime{
+						RuntimeDefault: {
+							PortForwardEndpoint: "/run/kata/port-forward",
+						},
+					},
+				},
+			},
+			runtimeExpectedErr: "`port_forward_endpoint` is an absolute path",
+		},
 	} {
 		t.Run(desc, func(t *testing.T) {
 			var warnings []deprecation.Warning

@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	gruntime "runtime"
+	"strings"
 	"time"
 
 	"github.com/containerd/log"
@@ -139,7 +141,20 @@ type Runtime struct {
 	// we can also set it to "streaming" to create a stream by streaming api,
 	// and use it as a channel to transfer the io stream
 	IOType string `toml:"io_type" json:"io_type"`
+
+	// PortForwardEndpoint is the file in which the runtime says where a port
+	// of a sandbox is forwarded, with "{sandbox}" in place of the sandbox's
+	// ID. It is for a runtime whose pods do not listen in the network
+	// namespace that containerd knows, as in a VM: containerd connects to
+	// the address in the file, a vsock or hybrid vsock port, and not to
+	// localhost in the namespace. A sandbox whose runtime wrote no such file
+	// forwards no ports.
+	PortForwardEndpoint string `toml:"port_forward_endpoint" json:"portForwardEndpoint"`
 }
+
+// PortForwardSandboxID stands for the ID of the sandbox in the
+// PortForwardEndpoint of a runtime.
+const PortForwardSandboxID = "{sandbox}"
 
 // ContainerdConfig contains toml config related to containerd
 type ContainerdConfig struct {
@@ -692,6 +707,11 @@ func ValidateRuntimeConfig(ctx context.Context, c *RuntimeConfig) ([]deprecation
 		}
 		if r.IOType != IOTypeStreaming && r.IOType != IOTypeFifo {
 			return warnings, errors.New("`io_type` can only be `streaming` or `named_pipe`")
+		}
+		if r.PortForwardEndpoint != "" {
+			if !filepath.IsAbs(r.PortForwardEndpoint) || !strings.Contains(r.PortForwardEndpoint, PortForwardSandboxID) {
+				return warnings, fmt.Errorf("runtime %s: `port_forward_endpoint` is an absolute path with %s for the ID of the sandbox", k, PortForwardSandboxID)
+			}
 		}
 	}
 
