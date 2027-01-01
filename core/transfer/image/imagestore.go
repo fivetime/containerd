@@ -57,6 +57,10 @@ type Store struct {
 	extraReferences []Reference
 
 	unpacks []transfer.UnpackConfiguration
+
+	// fetchAllContent is not part of the store's serialized form: it is
+	// for a transfer service in the same process.
+	fetchAllContent bool
 }
 
 // Reference is used to create or find a reference for an image
@@ -185,6 +189,16 @@ func WithUnpack(p ocispec.Platform, snapshotter string) StoreOpt {
 			Platform:    p,
 			Snapshotter: snapshotter,
 		})
+	}
+}
+
+// WithFetchAllContent fetches the layers of an image that is unpacked even
+// if their snapshots exist, so that the image can be unpacked again with
+// another snapshotter. It is not sent to a transfer service in another
+// process.
+func WithFetchAllContent() StoreOpt {
+	return func(s *Store) {
+		s.fetchAllContent = true
 	}
 }
 
@@ -445,6 +459,12 @@ func (is *Store) Platforms() []ocispec.Platform {
 // are skipped, see WithSkipMissing.
 func (is *Store) SkipMissing() bool {
 	return is.skipMissing
+}
+
+// FetchAllContent is whether the layers are fetched even if their snapshots
+// exist.
+func (is *Store) FetchAllContent() bool {
+	return is.fetchAllContent
 }
 
 func (is *Store) UnpackPlatforms() []transfer.UnpackConfiguration {

@@ -346,6 +346,13 @@ type ImageConfig struct {
 	// sync_fs setting of the transfer service plugin.
 	ImagePullWithSyncFs bool `toml:"image_pull_with_sync_fs" json:"imagePullWithSyncFs"`
 
+	// ImagePullFetchAllContent fetches every layer of an image that is
+	// pulled, also a layer whose snapshot exists. Without it such a layer is
+	// not fetched, and the image cannot be unpacked with another snapshotter
+	// than the one it was pulled with: a node whose runtimes do not all use
+	// the same snapshotter needs it.
+	ImagePullFetchAllContent bool `toml:"image_pull_fetch_all_content" json:"imagePullFetchAllContent"`
+
 	// StatsCollectPeriod is the period (in seconds) of snapshots stats collection.
 	StatsCollectPeriod int `toml:"stats_collect_period" json:"statsCollectPeriod"`
 

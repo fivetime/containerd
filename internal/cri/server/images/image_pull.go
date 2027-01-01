@@ -309,6 +309,13 @@ func (c *CRIImageService) pullImageWithLocalPull(
 	})
 
 	log.G(ctx).Debugf("PullImage %q with snapshotter %s using client.Pull()", ref, snapshotter)
+	unpackOpts := []containerd.UnpackOpt{
+		containerd.WithUnpackDuplicationSuppressor(c.unpackDuplicationSuppressor),
+		containerd.WithUnpackApplyOpts(diff.WithSyncFs(c.config.ImagePullWithSyncFs)),
+	}
+	if c.config.ImagePullFetchAllContent {
+		unpackOpts = append(unpackOpts, containerd.WithUnpackFetchAllContent())
+	}
 	pullOpts := []containerd.RemoteOpt{
 		containerd.WithResolver(resolver),
 		containerd.WithPullSnapshotter(snapshotter),
@@ -318,10 +325,7 @@ func (c *CRIImageService) pullImageWithLocalPull(
 		containerd.WithMaxConcurrentDownloads(c.config.MaxConcurrentDownloads),
 		containerd.WithConcurrentLayerFetchBuffer(c.config.ConcurrentLayerFetchBuffer),
 		containerd.WithIgnoreDescriptorURLs(c.config.IgnoreDescriptorURLs),
-		containerd.WithUnpackOpts([]containerd.UnpackOpt{
-			containerd.WithUnpackDuplicationSuppressor(c.unpackDuplicationSuppressor),
-			containerd.WithUnpackApplyOpts(diff.WithSyncFs(c.config.ImagePullWithSyncFs)),
-		}),
+		containerd.WithUnpackOpts(unpackOpts),
 	}
 
 	if platform != nil {
@@ -378,6 +382,9 @@ func (c *CRIImageService) pullImageWithTransferService(
 		transferimage.WithPlatforms(unpackPlatform),
 		transferimage.WithUnpack(unpackPlatform, snapshotter),
 		transferimage.WithImageLabels(labels),
+	}
+	if c.config.ImagePullFetchAllContent {
+		sopts = append(sopts, transferimage.WithFetchAllContent())
 	}
 
 	is := transferimage.NewStore(ref, sopts...)

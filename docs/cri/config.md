@@ -254,6 +254,7 @@ version = 3
     ignore_descriptor_urls = false
     image_pull_progress_timeout = '5m0s'
     image_pull_with_sync_fs = false
+    image_pull_fetch_all_content = false
     stats_collect_period = 10
     use_local_image_pull = false
     enforce_local_pull_destination_policy = true

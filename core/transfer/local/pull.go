@@ -225,6 +225,10 @@ func (ts *localTransferService) pull(ctx context.Context, ir transfer.ImageFetch
 				uopts = append(uopts, unpack.WithDuplicationSuppressor(ts.config.DuplicationSuppressor))
 			}
 
+			if fa, ok := is.(interface{ FetchAllContent() bool }); ok && fa.FetchAllContent() {
+				uopts = append(uopts, unpack.WithFetchAllContent())
+			}
+
 			if ts.limiterP != nil {
 				uopts = append(uopts, unpack.WithUnpackLimiter(ts.limiterP))
 			}

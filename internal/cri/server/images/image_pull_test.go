@@ -622,6 +622,49 @@ func TestRuntimeHandlerPullBackends(t *testing.T) {
 		require.True(t, image.Platform().Match(platform))
 	})
 
+	// A layer whose snapshot exists is fetched too when the node asks for it:
+	// a runtime with another snapshotter unpacks the image from its content.
+	for _, fetchAll := range []bool{false, true} {
+		config := criconfig.ImageConfig{DisableSnapshotAnnotations: true, ImagePullFetchAllContent: fetchAll}
+
+		t.Run(fmt.Sprintf("local pull, all content %v", fetchAll), func(t *testing.T) {
+			client := &pullTestClient{
+				pull: func(ctx context.Context, _ string, opts ...containerd.RemoteOpt) (containerd.Image, error) {
+					remote := &containerd.RemoteContext{}
+					for _, opt := range opts {
+						require.NoError(t, opt(nil, remote))
+					}
+					uc := containerd.UnpackConfig{}
+					for _, opt := range remote.UnpackOpts {
+						require.NoError(t, opt(ctx, &uc))
+					}
+					require.Equal(t, fetchAll, uc.FetchAllContent)
+					return nil, errdefs.ErrUnavailable
+				},
+			}
+			c := &CRIImageService{client: client, config: config}
+
+			_, _, err := c.pullImageWithLocalPull(context.Background(), "example.com/test:latest", nil, "native", &platform, nil, time.Minute)
+			require.ErrorIs(t, err, errdefs.ErrUnavailable)
+		})
+
+		t.Run(fmt.Sprintf("transfer pull, all content %v", fetchAll), func(t *testing.T) {
+			called := false
+			transferrer := &pullTestTransferrer{
+				transfer: func(_ context.Context, _, destination any, _ ...transfer.Opt) error {
+					called = true
+					require.Equal(t, fetchAll, destination.(*transferimage.Store).FetchAllContent())
+					return errdefs.ErrUnavailable
+				},
+			}
+			c := &CRIImageService{client: &pullTestClient{}, transferrer: transferrer, config: config}
+
+			_, _, err := c.pullImageWithTransferService(context.Background(), "example.com/test:latest", nil, "native", &platform, nil, time.Minute)
+			require.ErrorIs(t, err, errdefs.ErrUnavailable)
+			require.True(t, called)
+		})
+	}
+
 	t.Run("unsupported unpack", func(t *testing.T) {
 		localCalled := false
 		client := &pullTestClient{
