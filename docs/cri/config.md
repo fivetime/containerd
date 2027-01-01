@@ -281,6 +281,7 @@ version = 3
     disable_hugetlb_controller = true
     device_ownership_from_security_context = false
     ignore_image_defined_volumes = false
+    hosts_namespace_prefix = ''
     netns_mounts_under_state_dir = false
     enable_unprivileged_ports = true
     enable_unprivileged_icmp = true
@@ -408,6 +409,13 @@ version = 2
   # isolation, security and early detection of issues in the mount configuration when using
   # ReadOnlyRootFilesystem since containers won't silently mount a temporary volume.
   ignore_image_defined_volumes = false
+
+  # hosts_namespace_prefix is a regular expression for the start of a pod's namespace. Where it
+  # matches, the names of the pod in the /etc/hosts that the kubelet manages are written without
+  # what it matches: "10.0.0.5 web-0.web.tenant1-shop.svc.cluster.local web-0" reads
+  # "10.0.0.5 web-0.web.shop.svc.cluster.local web-0" with a prefix of "tenant[0-9]+-".
+  # The default value is "": the file is as the kubelet wrote it.
+  hosts_namespace_prefix = ""
 
   # netns_mounts_under_state_dir places all mounts for network namespaces under StateDir/netns
   # instead of being placed under the hardcoded directory /var/run/netns. Changing this setting

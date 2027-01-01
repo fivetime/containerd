@@ -269,6 +269,18 @@ func TestValidateConfig(t *testing.T) {
 			},
 			runtimeExpectedErr: "`privileged_without_host_devices_all_devices_allowed` requires `privileged_without_host_devices` to be enabled",
 		},
+		"hosts_namespace_prefix that is no regular expression": {
+			runtimeConfig: &RuntimeConfig{
+				ContainerdConfig: ContainerdConfig{
+					DefaultRuntimeName: RuntimeDefault,
+					Runtimes: map[string]Runtime{
+						RuntimeDefault: {},
+					},
+				},
+				HostsNamespacePrefix: "[0-9",
+			},
+			runtimeExpectedErr: "invalid `hosts_namespace_prefix`",
+		},
 		"invalid drain_exec_sync_io_timeout input": {
 			runtimeConfig: &RuntimeConfig{
 				ContainerdConfig: ContainerdConfig{

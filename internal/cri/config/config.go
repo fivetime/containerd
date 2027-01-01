@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	gruntime "runtime"
 	"strings"
 	"time"
@@ -446,6 +447,13 @@ type RuntimeConfig struct {
 	// isolation, security and early detection of issues in the mount configuration when using
 	// ReadOnlyRootFilesystem since containers won't silently mount a temporary volume.
 	IgnoreImageDefinedVolumes bool `toml:"ignore_image_defined_volumes" json:"ignoreImageDefinedVolumes"`
+	// HostsNamespacePrefix is a regular expression for the start of a pod's
+	// namespace. Where it matches, the names of the pod in its /etc/hosts are
+	// written without what it matches: a platform that puts its tenants'
+	// namespaces under a prefix gives the pods the names their tenants know.
+	// It applies to the hosts file that the kubelet manages, not to one that
+	// the pod mounts itself.
+	HostsNamespacePrefix string `toml:"hosts_namespace_prefix" json:"hostsNamespacePrefix"`
 	// NetNSMountsUnderStateDir places all mounts for network namespaces under StateDir/netns instead
 	// of being placed under the hardcoded directory /var/run/netns. Changing this setting requires
 	// that all containers are deleted.
@@ -715,6 +723,11 @@ func ValidateRuntimeConfig(ctx context.Context, c *RuntimeConfig) ([]deprecation
 		}
 	}
 
+	if c.HostsNamespacePrefix != "" {
+		if _, err := regexp.Compile(c.HostsNamespacePrefix); err != nil {
+			return warnings, fmt.Errorf("invalid `hosts_namespace_prefix`: %w", err)
+		}
+	}
 	// Validation for drain_exec_sync_io_timeout
 	if c.DrainExecSyncIOTimeout != "" {
 		if _, err := time.ParseDuration(c.DrainExecSyncIOTimeout); err != nil {

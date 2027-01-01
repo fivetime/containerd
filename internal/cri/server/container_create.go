@@ -253,6 +253,11 @@ func (c *criService) createContainer(r *createContainerRequest) (_ string, retEr
 		return "", fmt.Errorf("failed to mount image volume: %w", err)
 	}
 
+	// The pod's names in its hosts file are those its namespace has without the platform's prefix.
+	if err := rewriteHostsMount(c.config.HostsNamespacePrefix, containerRootDir, r.podSandboxConfig, r.containerConfig.GetMounts()); err != nil {
+		return "", fmt.Errorf("failed to write the hosts file of container %q: %w", r.containerID, err)
+	}
+
 	var volumeMounts []*runtime.Mount
 	if !c.config.IgnoreImageDefinedVolumes {
 		// create a list of image volume mounts from the image spec that are not also already in the runtime config volume list
